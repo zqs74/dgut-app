@@ -46,3 +46,6 @@ app.*.map.json
 
 # Widget Preview related
 .widget_preview/
+
+# 本地探测产物（含真实成绩数据，不入库）
+.probe/

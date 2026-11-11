@@ -14,8 +14,16 @@ class DgutScore {
   /// 原始「表头名 → 值」
   final Map<String, String> cells;
 
-  /// 按候选列名取值，先精确后模糊
+  /// 按候选列名取值。
+  ///
+  /// **必须先精确匹配整列名，再退到包含匹配**。教务同时有「考试性质」和
+  /// 「课程性质」两列，如果直接按包含关系找「性质」，会从「考试性质」里
+  /// 捞出「重修一」当成课程性质。
   String pick(List<String> candidates) {
+    for (final String key in candidates) {
+      final String v = cells[key] ?? '';
+      if (v.isNotEmpty) return v;
+    }
     for (final String key in candidates) {
       for (final MapEntry<String, String> e in cells.entries) {
         if (e.key.contains(key) && e.value.isNotEmpty) return e.value;
@@ -28,8 +36,19 @@ class DgutScore {
   String get score => pick(<String>['总成绩', '最终成绩', '成绩']);
   String get credit => pick(<String>['学分']);
   String get point => pick(<String>['绩点', '学分绩']);
-  String get nature => pick(<String>['课程性质', '课程属性', '性质']);
-  String get examType => pick(<String>['考试性质', '考核方式', '考试方式']);
+
+  /// 考核方式：考试 / 考查
+  String get examWay => pick(<String>['考核方式', '考试方式']);
+
+  /// 考试性质：正常考试 / 重修一 / 补考 …（这是「这次考试怎么来的」，
+  /// 不是「怎么考的」，别跟 [examWay] 混）
+  String get examNature => pick(<String>['考试性质']);
+
+  /// 课程属性：必修 / 选修
+  String get nature => pick(<String>['课程属性']);
+
+  /// 课程性质（教务单独一列，多为「其他」等分类标签）
+  String get category => pick(<String>['课程性质']);
   String get term => pick(<String>['开课学期', '学期']);
 
   /// 分数是否为数字（「优秀」「合格」这类不是）

@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:webview_flutter/webview_flutter.dart';
@@ -6,19 +8,23 @@ import '../components/dgut_basics.dart';
 import '../components/dgut_page_scaffold.dart';
 import '../model/score.dart';
 import '../store/score_repository.dart';
-import 'web_container_page.dart';
 import '../theme/dgut_tokens.dart';
+import 'web_container_page.dart';
 
 /// 成绩查询：**真集成**，不是套浏览器。
 ///
-/// 做法跟课表导入一样 —— 借已登录的 WebView 会话，注入 JS 把表格 HTML 取回来，
-/// 本地解析成结构化数据，再用手写的原生列表渲染。用户全程看不到教务网页。
+/// 抓取流程在电脑上用 CDP 对着真实页面逐帧摸过（见 `.probe/`），确定是：
 ///
-/// 为什么不用纯 HTTP：CAS 登录要过滑块与动态码，自己维护一套登录流程代价太大；
-/// WebView 在 App 里已经登录好了，直接借它的身份最省事。
+/// 1. 打开 `framework/xsMainV.htmlx`（教务主框架，**点击任何菜单主文档 URL 都不变**）；
+/// 2. 点侧边栏「课程成绩查询」——它是 `<span>`/`<li>` + JS 绑定，没有 href 也没有
+///    onclick，只能模拟点击；
+/// 3. 内容加载进名为 `contentWindow` 的 iframe，地址是 `/kscj/cjcx_frm`；
+/// 4. 该帧里再点「查询」按钮，成绩才渲染出来；
+/// 5. 结果分页（20 条/页，实测 51 条 3 页），逐页点页码抓；
+/// 6. 每页是 layui 的「表头表 + 数据表」双表结构，合并后交给 [ScoreParser]。
 ///
-/// 抓取流程是个四步状态机，靠 [NavigationDelegate.onPageFinished] 推进：
-/// 打开教务首页 → 找「成绩」入口链接 → 加载成绩页 → 抓 HTML 并解析。
+/// 为什么拿到的 HTML 要拼起来再解析：表头和数据在两张独立 `<table>` 里，
+/// 单页内靠 `HtmlTable.parseAll` 的跨表表头延续解决，多页则直接把 HTML 连起来。
 class ScorePage extends StatefulWidget {
   const ScorePage({super.key});
 
@@ -27,57 +33,130 @@ class ScorePage extends StatefulWidget {
 }
 
 class _ScorePageState extends State<ScorePage> {
-  static const String _entry = 'https://jwx.dgut.edu.cn/';
+  static const String _entry =
+      'https://jwx.dgut.edu.cn/framework/xsMainV.htmlx';
 
-  /// 递归找「成绩」入口：教务菜单常在左侧 frame 里，只看顶层找不到
-  static const String _findLinkJs = '''
+  /// 点侧边栏菜单。优先点最内层（span 在外层 li 里）
+  static const String _clickMenuJs = r'''
 (function(){
-  function find(doc, depth){
-    if(!doc || depth>3) return '';
-    try{
-      var as = doc.querySelectorAll('a');
-      for(var i=0;i<as.length;i++){
-        var t = (as[i].textContent||'').replace(/\\s/g,'');
-        if(t.indexOf('成绩')>=0){
-          var h = as[i].href||'';
-          if(h && h.indexOf('javascript')<0) return h;
-        }
-      }
-    }catch(e){}
-    try{
-      var fs = doc.querySelectorAll('iframe,frame');
-      for(var i=0;i<fs.length;i++){
-        var d=null; try{d=fs[i].contentDocument;}catch(e){}
-        var r = find(d, depth+1);
-        if(r) return r;
-      }
-    }catch(e){}
-    return '';
+  var want = ['课程成绩查询','我的成绩','考试成绩'];
+  for (var k=0;k<want.length;k++){
+    var hits = [];
+    var els = document.querySelectorAll('li,span,a,div');
+    for (var i=0;i<els.length;i++){
+      var t = (els[i].textContent||'').replace(/\s/g,'');
+      if (t === want[k]) hits.push(els[i]);
+    }
+    if (hits.length){
+      var e = hits[hits.length-1];
+      try { e.click(); return 'ok'; } catch(err){}
+      try {
+        var ev = document.createEvent('MouseEvents');
+        ev.initEvent('click', true, true);
+        e.dispatchEvent(ev);
+        return 'ok';
+      } catch(err){}
+    }
   }
-  return find(document, 0);
+  return '';
 })()
 ''';
 
-  /// 把当前页（含所有 iframe）的 HTML 拼起来返回
-  static const String _dumpJs = '''
+  /// 内容帧是否已经就绪（能拿到 document）
+  static const String _hasContentJs = r'''
 (function(){
-  var parts = [];
-  try{ parts.push(document.documentElement.outerHTML); }catch(e){}
+  try {
+    var w = window.frames['contentWindow'];
+    if (!w || !w.document) return '0';
+    var t = w.document.querySelectorAll('table').length;
+    return '1:' + t;
+  } catch(e) { return '0'; }
+})()
+''';
+
+  /// 在内容帧里点「查询」
+  static const String _clickQueryJs = r'''
+(function(){
+  try {
+    var d = window.frames['contentWindow'].document;
+    var bs = d.querySelectorAll('button,input[type=button]');
+    for (var i=0;i<bs.length;i++){
+      var t = ((bs[i].textContent||bs[i].value||'')+'').replace(/\s/g,'');
+      if (t === '查询'){ bs[i].click(); return 'ok'; }
+    }
+    return '';
+  } catch(e) { return ''; }
+})()
+''';
+
+  /// 数据表当前有多少行（用来判断查询是否出结果）
+  static const String _rowCountJs = r'''
+(function(){
+  try {
+    var d = window.frames['contentWindow'].document;
+    var tbs = d.querySelectorAll('table.layui-table');
+    var best = 0;
+    for (var i=0;i<tbs.length;i++){
+      var n = tbs[i].querySelectorAll('tr').length;
+      if (n > best) best = n;
+    }
+    return String(best);
+  } catch(e) { return '0'; }
+})()
+''';
+
+  /// 总页数（没有分页就是 1）
+  static const String _pageCountJs = r'''
+(function(){
+  try {
+    var d = window.frames['contentWindow'].document;
+    var as = d.querySelectorAll('.layui-laypage a');
+    var max = 1;
+    for (var i=0;i<as.length;i++){
+      var n = parseInt(((as[i].textContent||'')+'').trim(), 10);
+      if (!isNaN(n) && n > max) max = n;
+    }
+    return String(max);
+  } catch(e) { return '1'; }
+})()
+''';
+
+  /// 抓内容帧整页 HTML
+  static const String _grabHtmlJs = r'''
+(function(){
+  try {
+    return window.frames['contentWindow'].document.documentElement.outerHTML;
+  } catch(e) { return ''; }
+})()
+''';
+
+  /// 诊断用：列出所有 frame 里跟「成绩」有关的元素
+  static const String _probeJs = r'''
+(function(){
+  var out = [];
   function walk(doc, depth){
-    if(!doc || depth>3) return;
+    if(!doc || depth>4) return;
+    try{
+      var els = doc.querySelectorAll('a,span,div,td,li,button');
+      for(var i=0;i<els.length;i++){
+        var e = els[i];
+        var t = (e.textContent||'').replace(/\s/g,'');
+        if(!t || t.length>24) continue;
+        if(t.indexOf('成绩')>=0 && out.length<30){
+          out.push(e.tagName+'|'+t);
+        }
+      }
+    }catch(e){}
     try{
       var fs = doc.querySelectorAll('iframe,frame');
       for(var i=0;i<fs.length;i++){
         var d=null; try{d=fs[i].contentDocument;}catch(e){}
-        if(d){
-          try{ parts.push(d.documentElement.outerHTML); }catch(e){}
-          walk(d, depth+1);
-        }
+        walk(d, depth+1);
       }
     }catch(e){}
   }
   walk(document, 0);
-  return parts.join('\\n<!--FRAME-->\\n');
+  return out.join(' ;; ');
 })()
 ''';
 
@@ -92,9 +171,6 @@ class _ScorePageState extends State<ScorePage> {
   String? _error;
   bool _fetching = false;
   bool _fromCache = false;
-
-  /// 0 = 还没到首页；1 = 首页到了、在找入口；2 = 成绩页在加载；3 = 已抓完
-  int _step = 0;
 
   bool get _android =>
       !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
@@ -111,7 +187,6 @@ class _ScorePageState extends State<ScorePage> {
     super.dispose();
   }
 
-  /// 先放缓存（有就立刻能看），再后台抓新的
   Future<void> _boot() async {
     final List<DgutScore> cached = await ScoreRepository.instance.load();
     final DateTime? at = await ScoreRepository.instance.lastFetchedAt();
@@ -131,12 +206,11 @@ class _ScorePageState extends State<ScorePage> {
   }
 
   void _startWeb() {
-    _step = 0;
     final WebViewController c = WebViewController()
       ..setJavaScriptMode(JavaScriptMode.unrestricted)
       ..setNavigationDelegate(
         NavigationDelegate(
-          onPageFinished: (String url) => _onFinished(url),
+          onPageFinished: (String url) => _fetch(),
           onWebResourceError: (WebResourceError e) {
             if (e.isForMainFrame != true) return;
             _fail('打不开教务：${e.description}');
@@ -152,68 +226,109 @@ class _ScorePageState extends State<ScorePage> {
     });
   }
 
-  Future<void> _onFinished(String url) async {
-    if (_step == 0) {
-      _step = 1;
-      await _locateAndLoad();
-    } else if (_step == 2) {
-      _step = 3;
-      await _scrape();
-    }
-  }
-
-  /// 借用正常的网页容器完成教务登录，回来后自动重抓
-  Future<void> _openJwx() async {
-    await Navigator.of(context).push<void>(
-      MaterialPageRoute<void>(
-        builder: (_) => const WebContainerPage(title: '教务系统', url: _entry),
-      ),
-    );
-    if (mounted) _startWeb();
-  }
-
-  Future<void> _locateAndLoad() async {
+  /// 执行 JS 拿字符串结果。
+  ///
+  /// **不要对结果做 replaceAll('"')**：`runJavaScriptReturningResult` 返回的
+  /// 字符串已经是解码过的，再删双引号会把 HTML 里所有属性引号一起干掉，
+  /// 解析必然失败（踩过）。
+  Future<String> _js(String expr) async {
     final WebViewController? web = _web;
-    if (web == null) return;
-    _setStatus('正在找成绩入口');
-
-    String href = '';
+    if (web == null) return '';
     try {
-      href = (await web.runJavaScriptReturningResult(_findLinkJs))
-          .toString()
-          .replaceAll('"', '')
-          .trim();
+      final Object r = await web.runJavaScriptReturningResult(expr);
+      String s = (r is String ? r : r.toString()).trim();
+      // 有的平台直接给解码后的字符串，有的给 JSON 字面量（带外层引号）。
+      // 统一在这里剥一次，后面所有比较都不用再操心引号。
+      if (s.length >= 2 && s.startsWith('"') && s.endsWith('"')) {
+        try {
+          final Object? d = jsonDecode(s);
+          if (d is String) s = d;
+        } catch (_) {}
+      }
+      return s;
     } catch (_) {
-      // 页面可能还在跳转
+      return '';
     }
-    if (href.isEmpty || href == 'null') {
-      _fail('没找到成绩入口，登录可能已过期');
+  }
+
+  /// 轮询等待某个 JS 条件成立
+  Future<bool> _waitFor(
+    String expr,
+    bool Function(String) ok, {
+    int tries = 24,
+    Duration gap = const Duration(milliseconds: 500),
+  }) async {
+    for (int i = 0; i < tries; i++) {
+      await Future<void>.delayed(gap);
+      final String v = await _js(expr);
+      if (ok(v)) return true;
+    }
+    return false;
+  }
+
+  /// "1:3" 表示内容帧就绪且有 3 张表
+  bool _hasContent(String v) {
+    final RegExpMatch? m = RegExp(r'1:(\d+)').firstMatch(v);
+    if (m == null) return false;
+    return (int.tryParse(m.group(1) ?? '0') ?? 0) > 0;
+  }
+
+  Future<void> _fetch() async {
+    _setStatus('正在打开成绩页');
+
+    // 1) 点侧边栏菜单
+    final String hit = await _js(_clickMenuJs);
+    if (!hit.contains('ok')) {
+      final String probe = await _js(_probeJs);
+      final String cur = (await _web?.currentUrl()) ?? '';
+      _fail(
+        '没找到成绩菜单（停在 $cur）\n${probe.substring(0, probe.length.clamp(0, 400))}',
+      );
       return;
     }
-    _step = 2;
-    _setStatus('正在打开成绩页');
-    try {
-      await web.loadRequest(Uri.parse(href));
-    } catch (_) {
-      _fail('成绩页打不开');
+
+    // 2) 等内容帧
+    _setStatus('正在等成绩页加载');
+    if (!await _waitFor(_hasContentJs, _hasContent)) {
+      _fail('成绩页没加载出来');
+      return;
     }
-  }
 
-  Future<void> _scrape() async {
-    final WebViewController? web = _web;
-    if (web == null) return;
-    _setStatus('正在读取成绩');
+    // 3) 点查询
+    _setStatus('正在查询成绩');
+    final String q = await _js(_clickQueryJs);
+    if (!q.contains('ok')) {
+      _fail('成绩页里没找到「查询」按钮');
+      return;
+    }
 
-    String html = '';
-    try {
-      html = (await web.runJavaScriptReturningResult(_dumpJs))
-          .toString()
-          .replaceAll(r'\n', '\n')
-          .replaceAll(r'\"', '"');
-    } catch (_) {}
-    final List<DgutScore> list = ScoreParser.parse(html);
+    // 4) 等数据出来
+    if (!await _waitFor(
+      _rowCountJs,
+      (String v) => (int.tryParse(v) ?? 0) > 1,
+    )) {
+      _fail('查询没出结果，可能是这学期还没成绩');
+      return;
+    }
+
+    // 5) 逐页抓
+    final int pages = (int.tryParse(await _js(_pageCountJs)) ?? 1).clamp(1, 30);
+    final StringBuffer buf = StringBuffer();
+    for (int n = 1; n <= pages; n++) {
+      _setStatus('正在读取第 $n/$pages 页');
+      if (n > 1) {
+        await _js(_gotoPageJs(n));
+        await Future<void>.delayed(const Duration(milliseconds: 2200));
+      }
+      buf
+        ..write(await _js(_grabHtmlJs))
+        ..write('\n<!--PAGE-->\n');
+    }
+
+    final String all = buf.toString();
+    final List<DgutScore> list = ScoreParser.parse(all);
     if (list.isEmpty) {
-      _fail('没读到成绩，可能是空数据或页面结构变了');
+      _fail('没读到成绩（抓到  字符），页面结构可能变了');
       return;
     }
     await ScoreRepository.instance.save(list);
@@ -227,6 +342,21 @@ class _ScorePageState extends State<ScorePage> {
       _status = '';
     });
   }
+
+  static String _gotoPageJs(int n) =>
+      '''
+(function(){
+  try {
+    var d = window.frames['contentWindow'].document;
+    var as = d.querySelectorAll('.layui-laypage a');
+    for (var i=0;i<as.length;i++){
+      var t = ((as[i].textContent||'')+'').trim();
+      if (t === '$n'){ as[i].click(); return 'ok'; }
+    }
+    return '';
+  } catch(e) { return ''; }
+})()
+''';
 
   void _setStatus(String s) {
     if (!mounted) return;
@@ -242,11 +372,23 @@ class _ScorePageState extends State<ScorePage> {
     });
   }
 
+  /// 借用正常的网页容器完成教务登录，回来后自动重抓
+  Future<void> _openJwx() async {
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) => const WebContainerPage(title: '教务系统', url: _entry),
+      ),
+    );
+    if (mounted) _startWeb();
+  }
+
   String _subtitle() {
     final DateTime? at = _fetchedAt;
     final String when = at == null
         ? '教务'
-        : '${at.month}/${at.day} ${at.hour.toString().padLeft(2, '0')}:${at.minute.toString().padLeft(2, '0')}';
+        : '${at.month}/${at.day} '
+              '${at.hour.toString().padLeft(2, '0')}:'
+              '${at.minute.toString().padLeft(2, '0')}';
     return _fromCache ? '上次读取 $when' : '更新于 $when';
   }
 
@@ -264,36 +406,45 @@ class _ScorePageState extends State<ScorePage> {
         footerHeight: 120,
         onBack: () => Navigator.of(context).maybePop(),
         children: <Widget>[
-          if (_error != null) ...<Widget>[
-            _Notice(text: _error!, onRetry: _startWeb),
-            const SizedBox(height: DgutSpace.s2),
-            Center(
-              child: DgutButton(
-                label: '去登录教务',
-                variant: DgutButtonVariant.tinted,
-                onTap: _openJwx,
-              ),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: DgutSpace.pad),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                if (_error != null) ...<Widget>[
+                  _Notice(text: _error!, onRetry: _startWeb),
+                  const SizedBox(height: DgutSpace.s2),
+                  Center(
+                    child: DgutButton(
+                      label: '去登录教务',
+                      variant: DgutButtonVariant.tinted,
+                      onTap: _openJwx,
+                    ),
+                  ),
+                ],
+                if (scores.isEmpty && _fetching)
+                  _Notice(text: _status.isEmpty ? '正在读取' : _status),
+                if (scores.isEmpty && !_fetching && _error == null) ...<Widget>[
+                  _Notice(text: _status.isEmpty ? '还没有成绩数据' : _status),
+                  const SizedBox(height: DgutSpace.s2),
+                  Center(
+                    child: DgutButton(
+                      label: '重新读取',
+                      variant: DgutButtonVariant.tinted,
+                      onTap: _startWeb,
+                    ),
+                  ),
+                ],
+                if (scores.isNotEmpty) ...<Widget>[
+                  if (_fetching)
+                    _Notice(text: _status.isEmpty ? '正在更新' : _status),
+                  _Summary(scores: scores),
+                  const SizedBox(height: DgutSpace.s2),
+                  for (final DgutScore s in scores) _ScoreRow(score: s),
+                ],
+              ],
             ),
-          ],
-          if (scores.isEmpty && _fetching)
-            _Notice(text: _status.isEmpty ? '正在读取' : _status),
-          if (scores.isEmpty && !_fetching && _error == null) ...<Widget>[
-            _Notice(text: _status.isEmpty ? '还没有成绩数据' : _status),
-            const SizedBox(height: DgutSpace.s2),
-            Center(
-              child: DgutButton(
-                label: '重新读取',
-                variant: DgutButtonVariant.tinted,
-                onTap: _startWeb,
-              ),
-            ),
-          ],
-          if (scores.isNotEmpty) ...<Widget>[
-            if (_fetching) _Notice(text: _status.isEmpty ? '正在更新' : _status),
-            _Summary(scores: scores),
-            const SizedBox(height: DgutSpace.s2),
-            for (final DgutScore s in scores) _ScoreRow(score: s),
-          ],
+          ),
         ],
       ),
     );
@@ -339,7 +490,8 @@ class _ScoreRow extends StatelessWidget {
     final List<String> meta = <String>[
       if (score.credit.isNotEmpty) '${score.credit} 学分',
       if (score.nature.isNotEmpty) score.nature,
-      if (score.examType.isNotEmpty) score.examType,
+      if (score.examWay.isNotEmpty) score.examWay,
+      if (score.examNature.isNotEmpty) score.examNature,
     ];
 
     return Container(

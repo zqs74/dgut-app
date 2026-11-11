@@ -23,7 +23,7 @@ class HtmlTable {
     caseSensitive: false,
   );
   static final RegExp _cellRe = RegExp(
-    r'<t[dh]\b[^>]*>(.*?)</t[dh]>',
+    r'<t([dh])\b[^>]*>(.*?)</t[dh]>',
     dotAll: true,
     caseSensitive: false,
   );
@@ -58,12 +58,47 @@ class HtmlTable {
 
   /// 解析整页里**所有**表格的数据行。
   ///
-  /// 教务是 iframe 套娃，把各 frame 的 HTML 拼起来之后页面上不止一张表
-  /// （左侧菜单表、筛选条件表、数据表都在），只取第一张必然抓错。
+  /// 两个必须处理的实际情况（教务成绩页实测）：
+  /// 1. 页面上不止一张表（菜单表、筛选表、数据表都在），只取第一张必然抓错；
+  /// 2. **layui 把表头和数据拆成两张独立的 `<table>`** —— 表头一张（只有 `<th>`）、
+  ///    数据一张（只有 `<td>`）。所以表头要跨表延续，不能每张表各算各的，
+  ///    否则会把第一条数据当成表头。
   static List<Map<String, String>> parseAll(String html) {
     final List<Map<String, String>> out = <Map<String, String>>[];
+    List<String>? header;
     for (final RegExpMatch m in _tableRe.allMatches(html)) {
-      out.addAll(_parseTableScope(m.group(0)!));
+      for (final _Row row in _rows(m.group(0)!)) {
+        if (row.thCount > 0 && row.tdCount == 0) {
+          header = row.cells;
+          continue;
+        }
+        if (header == null || row.cells.length < 2) continue;
+        final Map<String, String> map = <String, String>{};
+        for (int j = 0; j < header.length && j < row.cells.length; j++) {
+          final String key = header[j].isEmpty ? 'col$j' : header[j];
+          map[key] = row.cells[j];
+        }
+        out.add(map);
+      }
+    }
+    return out;
+  }
+
+  /// 抓一张表里的所有行，同时记下每行里 th / td 各几个
+  static List<_Row> _rows(String scope) {
+    final List<_Row> out = <_Row>[];
+    for (final RegExpMatch r in _rowRe.allMatches(scope)) {
+      final List<String> cells = <String>[];
+      int th = 0, td = 0;
+      for (final RegExpMatch c in _cellRe.allMatches(r.group(1) ?? '')) {
+        cells.add(cellText(c.group(2) ?? ''));
+        if ((c.group(1) ?? '').toLowerCase() == 'h') {
+          th++;
+        } else {
+          td++;
+        }
+      }
+      if (cells.isNotEmpty) out.add(_Row(cells, th, td));
     }
     return out;
   }
@@ -73,7 +108,7 @@ class HtmlTable {
     for (final RegExpMatch r in _rowRe.allMatches(scope)) {
       final List<String> cells = <String>[
         for (final RegExpMatch c in _cellRe.allMatches(r.group(1) ?? ''))
-          cellText(c.group(1) ?? ''),
+          cellText(c.group(2) ?? ''),
       ];
       if (cells.isNotEmpty) rows.add(cells);
     }
@@ -124,4 +159,11 @@ class HtmlTable {
     }
     return filled >= 2;
   }
+}
+
+class _Row {
+  const _Row(this.cells, this.thCount, this.tdCount);
+  final List<String> cells;
+  final int thCount;
+  final int tdCount;
 }
