@@ -1,0 +1,39 @@
+<!doctype html>
+<html>
+<head><meta charset="utf-8">
+<style>
+  html,body{margin:0;padding:0;background:transparent;width:1024px;height:1024px;overflow:hidden}
+  svg{display:block;width:1024px;height:1024px}
+</style>
+</head>
+<body>
+<!-- 一莞通 三线柱 · D 定稿母版
+     ?p=0.52  图形占画布比例
+     ?c=day|night|mono  配色
+     ?r=1     圆形安全版（图形再收 8%，避开圆形遮罩） -->
+<svg id="art" viewBox="0 0 120 120" xmlns="http://www.w3.org/2000/svg">
+  <g id="mark">
+    <rect id="l" x="11" y="32" width="24" height="74" rx="8"/>
+    <rect id="m" x="48" y="14" width="24" height="92" rx="8"/>
+    <rect id="r" x="85" y="32" width="24" height="74" rx="8"/>
+  </g>
+</svg>
+<script>
+  const q = new URLSearchParams(location.search);
+  const p = Number(q.get('p') || 0.52);
+  const mode = q.get('c') || 'day';
+  const pal = {
+    day:   { side: '#0B6E4F', mid: '#36C08F' },
+    night: { side: '#FFFFFF', mid: '#5FE0AE' },
+    mono:  { side: '#FFFFFF', mid: '#FFFFFF' },
+  }[mode];
+  document.getElementById('l').setAttribute('fill', pal.side);
+  document.getElementById('r').setAttribute('fill', pal.side);
+  document.getElementById('m').setAttribute('fill', pal.mid);
+
+  const g = document.getElementById('mark');
+  const s = p / 0.817;
+  g.setAttribute('transform', `translate(60 60) scale(${s}) translate(-60 -60)`);
+</script>
+</body>
+</html>

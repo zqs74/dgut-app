@@ -22,9 +22,22 @@ class ChangelogEntry {
   final List<ChangelogSection> sections;
 }
 
-const String kCurrentVersion = '0.24.0';
+const String kCurrentVersion = '0.24.1';
 
 const List<ChangelogEntry> kChangelog = [
+  ChangelogEntry(
+    version: 'v0.24.1',
+    date: '2026-12-04',
+    sections: [
+      ChangelogSection(
+        title: '新增',
+        items: [
+          '桌面图标换成三线柱标志，深绿与亮绿两色、无底板',
+          'Android 8 以上改用自适应图标，各家启动器遮罩下都不裁掉图形',
+        ],
+      ),
+    ],
+  ),
   ChangelogEntry(
     version: 'v0.24.0',
     date: '2026-12-03',

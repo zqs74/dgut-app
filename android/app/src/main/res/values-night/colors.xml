@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 深色模式下图标底板转深墨绿，避免白块在暗色桌面里发光 -->
+    <color name="ic_launcher_background">#0B241C</color>
+</resources>
