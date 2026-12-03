@@ -3,10 +3,14 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../components/dgut_basics.dart';
+import '../components/dgut_confirm_sheet.dart';
 import '../components/dgut_page_scaffold.dart';
 import '../components/dgut_timeline.dart';
+import '../components/dgut_wip.dart';
 import '../data/today.dart';
+import '../model/hot_water_models.dart';
 import '../pages/course_detail_page.dart';
+import '../services/hot_water_service.dart';
 import '../store/timetable_repository.dart';
 import '../theme/dgut_tokens.dart';
 
@@ -122,6 +126,9 @@ class _HomePageState extends State<HomePage> {
                 ],
               ),
             ),
+            // 用水快捷区：课程之后、四格之前。开关阀与缴费都在本页完成，
+            // 不用为了开个热水先切页（深夜洗澡那一下最忌多点两下）。
+            _WaterQuickBlock(onGotoHotWater: () => widget.onOpenTab(3)),
             // 控件区：与内容用留白隔开（HIG: differentiate controls from content）
             Padding(
               padding: const EdgeInsets.fromLTRB(
@@ -144,6 +151,7 @@ class _HomePageState extends State<HomePage> {
                     icon: Icons.water_drop_outlined,
                     label: '开热水',
                     color: c.blueInk,
+                    onTap: () => widget.onOpenTab(3),
                   ),
                   const SizedBox(width: 2),
                   _QuickItem(
@@ -226,6 +234,240 @@ class _EmptyDay extends StatelessWidget {
     );
   }
 }
+
+/// 首页用水快捷区：状态一行 + 开/关阀 + 待缴缴费，全在本页完成。
+///
+/// 只在已连接时给动作按钮；没连接只留一个「去连接」，避免按下去没反应。
+class _WaterQuickBlock extends StatefulWidget {
+  const _WaterQuickBlock({required this.onGotoHotWater});
+
+  final VoidCallback onGotoHotWater;
+
+  @override
+  State<_WaterQuickBlock> createState() => _WaterQuickBlockState();
+}
+
+class _WaterQuickBlockState extends State<_WaterQuickBlock> {
+  HotWaterService get _service => HotWaterService.instance;
+  Timer? _clock;
+
+  @override
+  void initState() {
+    super.initState();
+    _service.addListener(_changed);
+    // 已登录但还没拉过数据（比如冷启动直接进首页）：静默取一次
+    if (_service.loggedIn && _service.snapshot == null) {
+      unawaited(
+        _service.refresh().then<void>((_) {}).catchError((Object _) {}),
+      );
+    }
+    // 用水时长要随钟走
+    _clock = Timer.periodic(const Duration(seconds: 30), (_) {
+      if (mounted) setState(() {});
+    });
+  }
+
+  @override
+  void dispose() {
+    _clock?.cancel();
+    _service.removeListener(_changed);
+    super.dispose();
+  }
+
+  void _changed() {
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _toggle() async {
+    final HotWaterOrder? order = _service.snapshot?.activeOrder;
+    final bool starting = order == null;
+    final bool confirmed = await showDgutConfirmSheet(
+      context,
+      title: starting ? '开始用水' : '结束用水',
+      message: starting ? '发起热水订单后，水控机确认出水才开始计费。' : '将结束当前订单并进入结算。',
+      confirmLabel: starting ? '开始用水' : '结束用水',
+      danger: !starting,
+    );
+    if (!confirmed || !mounted) return;
+    try {
+      if (starting) {
+        await _service.openValve();
+      } else {
+        await _service.closeValve();
+      }
+      await _service.refresh().then<void>((_) {}).catchError((Object _) {});
+      if (!mounted) return;
+      showDgutToast(context, starting ? '已提交开阀请求，请确认设备实际出水' : '已提交关阀请求，账单结算中');
+    } catch (e) {
+      if (!mounted) return;
+      showDgutToast(context, '$e');
+    }
+  }
+
+  Future<void> _pay() async {
+    final HotWaterSnapshot? snapshot = _service.snapshot;
+    if (snapshot == null || snapshot.bills.isEmpty) return;
+    final bool confirmed = await showDgutConfirmSheet(
+      context,
+      title: '校园卡缴费',
+      message:
+          '将从校园卡扣除 ${_yuan(snapshot.unpaidFen)} 元，共 ${snapshot.bills.length} 笔待缴账单。',
+      confirmLabel: '确认扣款',
+      danger: true,
+    );
+    if (!confirmed || !mounted) return;
+    try {
+      await _service.payBills();
+      await _service.refresh().then<void>((_) {}).catchError((Object _) {});
+      if (!mounted) return;
+      showDgutToast(context, '账单已核对');
+    } catch (e) {
+      if (!mounted) return;
+      showDgutToast(context, '$e');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final DgutColors c = context.dg;
+    final HotWaterSnapshot? snapshot = _service.snapshot;
+    final HotWaterOrder? order = snapshot?.activeOrder;
+    final bool connected = _service.loggedIn;
+
+    final String headline = !connected
+        ? '热水还没连接'
+        : order == null
+        ? '热水待机'
+        : '正在用水 ${_elapsed(order.beginTime)}';
+    final String hint = !connected
+        ? '登录统一身份认证后可用'
+        : order == null
+        ? '开始用水后才会计费'
+        : (order.waterVolume == null
+              ? '用量结算后显示'
+              : '已用 ${order.waterVolume!.toStringAsFixed(1)} L');
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(
+        DgutSpace.pad,
+        DgutSpace.s3,
+        DgutSpace.pad,
+        0,
+      ),
+      child: Container(
+        padding: const EdgeInsets.fromLTRB(DgutSpace.s2, 14, DgutSpace.s2, 14),
+        decoration: BoxDecoration(
+          color: c.surface2,
+          borderRadius: BorderRadius.circular(DgutRadius.r3),
+          border: Border.all(color: c.line, width: 1),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            Row(
+              children: <Widget>[
+                Container(
+                  width: 6,
+                  height: 6,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: order == null ? c.ink4 : c.brand,
+                  ),
+                ),
+                const SizedBox(width: 7),
+                Expanded(
+                  child: Text(
+                    headline,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: DgutType.body.copyWith(
+                      color: c.ink,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+                Text(hint, style: DgutType.caption1.copyWith(color: c.ink3)),
+              ],
+            ),
+            if (snapshot != null && snapshot.bills.isNotEmpty) ...<Widget>[
+              const SizedBox(height: 10),
+              Row(
+                children: <Widget>[
+                  Expanded(
+                    child: Text(
+                      '待缴 ${_yuan(snapshot.unpaidFen)} 元 · ${snapshot.bills.length} 笔',
+                      style: DgutType.footnote.copyWith(color: c.orangeInk),
+                    ),
+                  ),
+                  DgutButton(
+                    label: _service.payLocked ? '待核实' : '缴费',
+                    size: DgutButtonSize.sm,
+                    variant: DgutButtonVariant.tinted,
+                    onTap: _service.writeBusy || _service.payLocked
+                        ? null
+                        : _pay,
+                  ),
+                ],
+              ),
+            ],
+            const SizedBox(height: 12),
+            Row(
+              children: <Widget>[
+                Expanded(
+                  child: DgutButton(
+                    label: !connected
+                        ? '去连接'
+                        : order == null
+                        ? '开始用水'
+                        : '结束用水',
+                    variant: !connected
+                        ? DgutButtonVariant.gray
+                        : order == null
+                        ? DgutButtonVariant.filled
+                        : DgutButtonVariant.danger,
+                    size: DgutButtonSize.md,
+                    block: true,
+                    icon: Icon(
+                      !connected
+                          ? Icons.login_rounded
+                          : order == null
+                          ? Icons.water_drop_outlined
+                          : Icons.stop_circle_outlined,
+                      size: 18,
+                    ),
+                    onTap: !connected
+                        ? widget.onGotoHotWater
+                        : (_service.writeBusy ? null : _toggle),
+                  ),
+                ),
+                const SizedBox(width: DgutSpace.s1),
+                DgutButton(
+                  label: '明细',
+                  size: DgutButtonSize.md,
+                  variant: DgutButtonVariant.gray,
+                  onTap: widget.onGotoHotWater,
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// `beginTime` → 「3 分」/「1 小时 04 分」；解析不出来就不显示时长
+String _elapsed(String beginTime) {
+  final DateTime? start = DateTime.tryParse(beginTime.replaceAll('/', '-'));
+  if (start == null) return '';
+  final Duration d = DateTime.now().difference(start);
+  if (d.isNegative) return '';
+  if (d.inMinutes < 1) return '不到 1 分';
+  if (d.inHours < 1) return '${d.inMinutes} 分';
+  return '${d.inHours} 小时 ${(d.inMinutes % 60).toString().padLeft(2, '0')} 分';
+}
+
+String _yuan(int fen) => (fen / 100).toStringAsFixed(2);
 
 class _QuickItem extends StatelessWidget {
   const _QuickItem({

@@ -47,6 +47,7 @@ lib/
 │   ├── dgut_dock.dart     Dock（跟手胶囊 / 双轴果冻 / 玻璃层）
 │   ├── dgut_timeline.dart 一天的时间线
 │   ├── dgut_theme_sheet.dart 外观三选一浮层
+│   ├── dgut_date_range_sheet.dart 日期区间选择浮层（自绘月历，可复用）
 │   └── dgut_page_scaffold.dart 页面骨架（滚动驱动收口）
 ├── model/
 │   ├── course.dart        课程 + 时段（一门课挂多段）、周集合压缩文案
@@ -71,6 +72,17 @@ lib/
 4. 主色只出现在"点"上：状态点、3px 左边线、链接、CTA
 5. 版面节奏用 8 的倍数；元件内部尺寸（课表网格 gap 3、行高 24、圆角 5/7）照原型像素走
 6. 动效数值以 `dgut.css` / `dgut.js` 为准，不以文档转述为准
+7. 弹层一律走 `showDgutSheet` / `showDgutConfirmSheet` / `showDgutDateRangeSheet`，不用 `SnackBar`、`showDateRangePicker` 这类 Material 默认件
+
+## 日期区间选择（可复用）
+
+`showDgutDateRangeSheet(context, initial:, first:, last:)` 返回 `DateTimeRange?`。
+
+- 首点日期选开始，再点选结束；点在开始之前就改当新的开始
+- 两天都定好后再点日期，按新的一段重开
+- 点「开始」/「结束」块（蓝底白字）可单独改某一端
+- 点标题「2026 年 11 月」展开年月面板：点年份只换年、点月份跳过去并收起
+- 行内选中日期连成一条色带，区间两端实心蓝、中间浅蓝，行尾/端点才收圆角
 
 ## 环境
 

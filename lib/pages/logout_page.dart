@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
+import '../services/hot_water_service.dart';
 import '../services/session.dart';
 import '../theme/dgut_tokens.dart';
 
@@ -53,9 +54,7 @@ class _LogoutPageState extends State<LogoutPage> {
     final WebViewController controller = WebViewController()
       ..setJavaScriptMode(JavaScriptMode.unrestricted)
       ..setNavigationDelegate(
-        NavigationDelegate(
-          onPageFinished: (String url) => _finish(),
-        ),
+        NavigationDelegate(onPageFinished: (String url) => _finish()),
       )
       ..loadRequest(Uri.parse(_logoutUrl));
     // 兜底：CAS 有时会停在中转页不再触发 onPageFinished，
@@ -74,6 +73,8 @@ class _LogoutPageState extends State<LogoutPage> {
       // 清 cookie 失败也要继续清本机记录，否则界面会显示"还登录着"
     }
     await Session.instance.clear();
+    // 热水凭证也是"登录态"的一部分，退出时一并清掉，否则退出后还能开水
+    await HotWaterService.instance.clearSession();
     if (mounted) Navigator.of(context).pop(true);
   }
 
@@ -104,10 +105,7 @@ class _LogoutPageState extends State<LogoutPage> {
                   ),
                 ),
                 const SizedBox(height: DgutSpace.s3),
-                Text(
-                  '正在退出登录',
-                  style: DgutType.body.copyWith(color: c.ink2),
-                ),
+                Text('正在退出登录', style: DgutType.body.copyWith(color: c.ink2)),
               ],
             ),
           ),

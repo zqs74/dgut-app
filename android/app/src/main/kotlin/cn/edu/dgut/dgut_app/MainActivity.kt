@@ -4,6 +4,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
+import android.app.Activity
 import androidx.core.content.FileProvider
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -12,9 +13,36 @@ import java.io.File
 
 class MainActivity : FlutterActivity() {
     private val channelName = "dgut/install"
+    private val hotWaterChannelName = "dgut/hot_water"
+    private val configRequestCode = 4107
+    private var configResult: MethodChannel.Result? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, hotWaterChannelName)
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "pickConfigJson" -> {
+                        if (configResult != null) {
+                            result.error("picker_busy", "已有配置选择正在进行", null)
+                            return@setMethodCallHandler
+                        }
+                        configResult = result
+                        try {
+                            val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                                addCategory(Intent.CATEGORY_OPENABLE)
+                                type = "application/json"
+                            }
+                            startActivityForResult(intent, configRequestCode)
+                        } catch (e: Exception) {
+                            configResult = null
+                            result.error("picker_failed", e.message ?: "打开文件选择器失败", null)
+                        }
+                    }
+                    else -> result.notImplemented()
+                }
+            }
 
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, channelName)
             .setMethodCallHandler { call, result ->
@@ -45,6 +73,26 @@ class MainActivity : FlutterActivity() {
                     else -> result.notImplemented()
                 }
             }
+    }
+
+    @Deprecated("Deprecated in Android API", ReplaceWith("ActivityResult APIs"))
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != configRequestCode) return
+        val result = configResult ?: return
+        configResult = null
+        if (resultCode != Activity.RESULT_OK || data?.data == null) {
+            result.success(null)
+            return
+        }
+        try {
+            val uri = data.data!!
+            val text = contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+                ?: throw IllegalStateException("读取文件失败")
+            result.success(text)
+        } catch (e: Exception) {
+            result.error("read_failed", e.message ?: "读取配置失败", null)
+        }
     }
 
     private fun canInstall(): Boolean =

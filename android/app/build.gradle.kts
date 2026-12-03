@@ -27,6 +27,14 @@ android {
         // flag during build.
         versionCode = flutter.versionCode
         versionName = flutter.versionName
+
+        // 只出 arm64-v8a：ML Kit 扫码库（mobile_scanner）给每个 ABI 都塞了一份
+        // libbarhopper_v3.so，三份一起打会把 APK 从 ≈25 MB 撑到 34 MB，
+        // 而另外两份在手机上一个字节都用不到。
+        ndk {
+            abiFilters.clear()
+            abiFilters.add("arm64-v8a")
+        }
     }
 
     buildTypes {

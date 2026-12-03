@@ -447,7 +447,7 @@ class TimetableRepository extends ChangeNotifier {
         name: '机器学习',
         teacher: '示例教师',
         tone: 1,
-        slots: <CourseSlot>[slot(1, 1, 2, 1, 12, room: '7B-311')],
+        slots: <CourseSlot>[slot(1, 1, 2, 1, 18, room: '7B-311')],
       ),
       Course(
         id: 'demo2',

@@ -3,6 +3,9 @@
     <uses-permission android:name="android.permission.INTERNET"/>
     <!-- Android 8.0+ 允许应用唤起安装器（仍需用户在系统弹窗里确认一次） -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
+    <!-- 扫水表屏上的二维码取设备号；只在用户点「扫码绑定」时申请，不后台用 -->
+    <uses-permission android:name="android.permission.CAMERA"/>
+    <uses-feature android:name="android.hardware.camera" android:required="false"/>
 
     <application
         android:networkSecurityConfig="@xml/network_security_config"

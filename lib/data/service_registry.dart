@@ -190,9 +190,10 @@ const List<ServiceEntry> kServiceRegistry = <ServiceEntry>[
     name: '开热水',
     subtitle: '宿舍热水',
     group: ServiceGroup.life,
-    access: ServiceAccess.wechat,
+    // App 内已有原生的热水页，不再跳微信小程序
+    access: ServiceAccess.native,
     icon: Icons.water_drop_outlined,
-    target: '莞工水电',
+    target: '',
     aliases: <String>['热水', '洗澡', '水卡', '开水'],
   ),
   ServiceEntry(

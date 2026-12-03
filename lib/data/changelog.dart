@@ -22,9 +22,88 @@ class ChangelogEntry {
   final List<ChangelogSection> sections;
 }
 
-const String kCurrentVersion = '0.18.0';
+const String kCurrentVersion = '0.22.0';
 
 const List<ChangelogEntry> kChangelog = [
+  ChangelogEntry(
+    version: 'v0.22.0',
+    date: '2026-12-03',
+    sections: [
+      ChangelogSection(
+        title: '新增',
+        items: [
+          '扫水表屏上的二维码就能绑定设备，换宿舍重扫一次即可',
+          '登录时从凭证里取出 openId，本机不再需要电脑端配置文件',
+        ],
+      ),
+      ChangelogSection(
+        title: '调整',
+        items: ['设备设置面板分三条路：扫码、手填设备号、导入电脑端配置'],
+      ),
+    ],
+  ),
+  ChangelogEntry(
+    version: 'v0.21.3',
+    date: '2026-11-26',
+    sections: [
+      ChangelogSection(title: '调整', items: ['区间选择标题只留一行：进面板后就地变成年份，不再叠两层']),
+    ],
+  ),
+
+  ChangelogEntry(
+    version: 'v0.21.2',
+    date: '2026-11-26',
+    sections: [
+      ChangelogSection(title: '优化', items: ['用水记录区间选择加动效：面板展开收起与选中态都有过渡']),
+    ],
+  ),
+
+  ChangelogEntry(
+    version: 'v0.21.1',
+    date: '2026-11-26',
+    sections: [
+      ChangelogSection(title: '修复', items: ['修复用水记录区间只能选开始日的问题，区间改成连续色带']),
+    ],
+  ),
+
+  ChangelogEntry(
+    version: 'v0.21.0',
+    date: '2026-11-26',
+    sections: [
+      ChangelogSection(
+        title: '调整',
+        items: [
+          '热水连接一次后记住登录，重开应用不用再点连接',
+          '退出登录会同时清掉热水凭证',
+          '用水记录的日期区间改成应用内自带的日历浮层',
+        ],
+      ),
+      ChangelogSection(title: '修复', items: ['修复用水记录页文字出现黄色下划线的问题']),
+    ],
+  ),
+
+  ChangelogEntry(
+    version: 'v0.20.0',
+    date: '2026-11-26',
+    sections: [
+      ChangelogSection(
+        title: '新增',
+        items: [
+          '首页课程下方新增用水快捷区，可直接开始或结束用水、缴清待缴',
+          '热水记录新增二级页，可按近 7 天、近 30 天或自定义区间筛选',
+        ],
+      ),
+      ChangelogSection(
+        title: '调整',
+        items: [
+          '热水页最近记录只留 3 条，其余在「查看更多」里看',
+          '服务页与首页「开热水」改为直接进入热水页，不再跳微信小程序',
+          '操作结果提示改用顶部玻璃胶囊，不再是底部白条',
+        ],
+      ),
+    ],
+  ),
+
   ChangelogEntry(
     version: 'v0.18.0',
     date: '2026-11-11',

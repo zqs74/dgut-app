@@ -15,7 +15,7 @@ import '../pages/course_edit_page.dart';
 import '../pages/course_list_page.dart';
 import '../pages/home_page.dart';
 import '../pages/me_page.dart';
-import '../pages/messages_page.dart';
+import '../pages/hot_water_page.dart';
 import '../pages/services_page.dart';
 import '../pages/timetable_page.dart';
 import '../pages/table_list_page.dart';
@@ -60,13 +60,13 @@ class _DgutShellState extends State<DgutShell> {
       );
 
   // 「我的」页没有大标题（页头是头像），顶栏也就没有可接管的标题
-  static const List<String> _titles = ['首页', '课表', '服务', '消息', ''];
+  static const List<String> _titles = ['首页', '课表', '服务', '热水', ''];
 
   static const List<DgutDockItem> _dockItems = [
     DgutDockItem(label: '首页', icon: Icons.wb_sunny_outlined),
     DgutDockItem(label: '课表', icon: Icons.calendar_month_outlined),
     DgutDockItem(label: '服务', icon: Icons.grid_view_rounded),
-    DgutDockItem(label: '消息', icon: Icons.notifications_none_rounded),
+    DgutDockItem(label: '热水', icon: Icons.water_drop_outlined),
     DgutDockItem(label: '我的', icon: Icons.person_outline_rounded),
   ];
 
@@ -172,7 +172,7 @@ class _DgutShellState extends State<DgutShell> {
       HomePage(offset: _scroll[0], onOpenTab: _goTo),
       TimetablePage(offset: _scroll[1]),
       ServicesPage(offset: _scroll[2], onOpenTab: _goTo),
-      MessagesPage(offset: _scroll[3]),
+      HotWaterPage(offset: _scroll[3]),
       MePage(
         offset: _scroll[4],
         themeMode: widget.themeMode,

@@ -20,6 +20,14 @@ import '../theme/dgut_tokens.dart';
 ///
 /// 同一时刻只留一条：新提示进来先把旧的摘掉。
 void showDgutWip(BuildContext context, String name, {String? note}) {
+  showDgutToast(context, note ?? '「$name」还没有接上');
+}
+
+/// 通用玻璃提示：内容原样显示。
+///
+/// 任何操作结果（提交成功、失败、提示）都走这一条，不要再各自弹 `SnackBar`：
+/// SnackBar 是 Material 默认外观，贴底会被 Dock 压住，明暗两套主题下都突兀。
+void showDgutToast(BuildContext context, String text) {
   try {
     final OverlayState? overlay = Overlay.maybeOf(context, rootOverlay: true);
     if (overlay == null) return;
@@ -29,7 +37,7 @@ void showDgutWip(BuildContext context, String name, {String? note}) {
     late final OverlayEntry entry;
     entry = OverlayEntry(
       builder: (BuildContext ctx) => _WipToast(
-        text: note ?? '「$name」还没有接上',
+        text: text,
         onFinished: () {
           if (entry.mounted) entry.remove();
           if (identical(_active, entry)) _active = null;

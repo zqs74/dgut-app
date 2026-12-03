@@ -69,6 +69,9 @@ class ServicesPage extends StatelessWidget {
         case 'timetable':
           onOpenTab(1);
           return;
+        case 'hotwater':
+          onOpenTab(3);
+          return;
         case 'score':
           Navigator.of(context)
               .push(MaterialPageRoute<void>(builder: (_) => const ScorePage()));

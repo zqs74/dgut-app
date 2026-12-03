@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import 'services/hot_water_service.dart';
 import 'services/session.dart';
 import 'shell/dgut_shell.dart';
 import 'store/store.dart';
@@ -15,6 +16,8 @@ Future<void> main() async {
   await repo.load();
   // 登录态也一起读：进「我的」时不该先闪一下"未登录"
   await Session.instance.load();
+  // 热水设备标识与已保存的热水会话：首页和热水页都要读，不能等切到热水页才加载
+  await HotWaterService.instance.loadConfig();
 
   // 验收用的深链：?seed=1 写入示例课表（仅在为空时），?seed=reset 清空
   final String seed = Uri.base.queryParameters['seed'] ?? '';
