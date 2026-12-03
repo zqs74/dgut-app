@@ -22,9 +22,38 @@ class ChangelogEntry {
   final List<ChangelogSection> sections;
 }
 
-const String kCurrentVersion = '0.22.3';
+const String kCurrentVersion = '0.24.0';
 
 const List<ChangelogEntry> kChangelog = [
+  ChangelogEntry(
+    version: 'v0.24.0',
+    date: '2026-12-03',
+    sections: [
+      ChangelogSection(
+        title: '新增',
+        items: [
+          '「我的」页学分改成课外、知行、公选三处真实数据',
+          '新增学分中心页，能看分类标准、逐条明细并跳去原系统',
+        ],
+      ),
+      ChangelogSection(
+        title: '调整',
+        items: ['「我的」页原来的「分待修」占位数字与三条假进度一并去掉'],
+      ),
+    ],
+  ),
+
+  ChangelogEntry(
+    version: 'v0.23.0',
+    date: '2026-12-03',
+    sections: [
+      ChangelogSection(
+        title: '新增',
+        items: ['热水服务设置面板可以手填 openId，重装或清数据后自行补回登录身份'],
+      ),
+    ],
+  ),
+
   ChangelogEntry(
     version: 'v0.22.3',
     date: '2026-12-03',

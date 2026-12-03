@@ -5,10 +5,13 @@ import '../components/dgut_confirm_sheet.dart';
 import '../components/dgut_page_scaffold.dart';
 import '../components/dgut_theme_sheet.dart';
 import '../data/changelog.dart';
+import '../model/credit.dart';
 import '../model/identity.dart';
 import '../services/session.dart';
+import '../store/credit_repository.dart';
 import '../theme/dgut_tokens.dart';
 import 'about_page.dart';
+import 'credit_page.dart';
 import 'login_page.dart';
 import 'logout_page.dart';
 
@@ -122,63 +125,10 @@ class MePage extends StatelessWidget {
                 ),
               ),
             ),
-            // 学分：一个总数字 + 三条进度
-            Padding(
-              padding: const EdgeInsets.fromLTRB(
-                DgutSpace.pad,
-                DgutSpace.s4,
-                DgutSpace.pad,
-                DgutSpace.s1,
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    '毕业学分',
-                    style: DgutType.footnote.copyWith(
-                      color: c.ink2,
-                      fontWeight: FontWeight.w500,
-                    ),
-                  ),
-                  const SizedBox(height: 6),
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.baseline,
-                    textBaseline: TextBaseline.alphabetic,
-                    children: [
-                      Text(
-                        '22',
-                        style: TextStyle(
-                          fontSize: 38,
-                          fontWeight: FontWeight.w700,
-                          letterSpacing: -1.5,
-                          height: 1,
-                          color: c.ink,
-                        ),
-                      ),
-                      const SizedBox(width: 4),
-                      Text(
-                        '分待修',
-                        style: DgutType.callout.copyWith(color: c.ink3),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 10),
-                  DgutMeter(name: '必修', value: '32 / 48', ratio: 32 / 48),
-                  DgutMeter(
-                    name: '选修',
-                    value: '6 / 10',
-                    ratio: 6 / 10,
-                    color: c.green,
-                  ),
-                  DgutMeter(
-                    name: '通识',
-                    value: '2 / 6',
-                    ratio: 2 / 6,
-                    color: c.violet,
-                  ),
-                ],
-              ),
-            ),
+            // 学分：三类真实学分（课外 / 知行 / 公选）+ 明细入口。
+            // 数字来自三处校园系统，缓存在本机；抓取在学分中心页里做，
+            // 这一块只读缓存 —— 每次进「我的」都去开三个 WebView 太重。
+            const _CreditBlock(),
             // 设置：只留日常会动的。检查更新与版本历史收进「关于」
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: DgutSpace.pad),
@@ -245,6 +195,88 @@ class MePage extends StatelessWidget {
     if (!ok || !context.mounted) return;
     await Navigator.of(context).push<bool>(
       MaterialPageRoute<bool>(builder: (_) => const LogoutPage()),
+    );
+  }
+}
+
+/// 「我的」页的学分块：三条真实进度 + 明细入口。
+///
+/// 只读本机缓存。抓取放在 [CreditPage] 里做 —— 每次进「我的」就去开三个
+/// 校园系统的 WebView，代价太大，而且多半是不需要的。
+class _CreditBlock extends StatefulWidget {
+  const _CreditBlock();
+
+  @override
+  State<_CreditBlock> createState() => _CreditBlockState();
+}
+
+class _CreditBlockState extends State<_CreditBlock> {
+  DgutCreditBook? _book;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    final DgutCreditBook? b = await CreditRepository.instance.load();
+    if (mounted) setState(() => _book = b);
+  }
+
+  Future<void> _open() async {
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(builder: (_) => const CreditPage()),
+    );
+    if (mounted) _load();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final DgutColors c = context.dg;
+    final DgutCreditBook? book = _book;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(
+        DgutSpace.pad,
+        DgutSpace.s3,
+        DgutSpace.pad,
+        0,
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          DgutGroupHead(title: '学分', action: '明细 ›', onAction: _open),
+          const SizedBox(height: 10),
+          if (book == null)
+            Text(
+              '暂无学分',
+              style: DgutType.callout.copyWith(color: c.ink3),
+            )
+          else
+            for (final DgutCreditKind kind in DgutCreditKind.values)
+              _meter(kind, book.of(kind), c),
+        ],
+      ),
+    );
+  }
+
+  Widget _meter(DgutCreditKind kind, DgutCreditSummary? s, DgutColors c) {
+    final Color color = switch (kind) {
+      DgutCreditKind.extra => c.blue,
+      DgutCreditKind.zhixing => c.green,
+      DgutCreditKind.elective => c.violet,
+    };
+    return DgutMeter(
+      name: kind.title,
+      value: s == null ? '没读到' : s.meterValue,
+      ratio: s?.ratio ?? 0,
+      color: color,
+      // 「我的」页这块要一眼能看清，比规范默认的 13/12 放大一号
+      nameStyle: DgutType.body.copyWith(
+        color: c.ink,
+        fontWeight: FontWeight.w500,
+      ),
+      valueStyle: DgutType.callout.copyWith(color: c.ink2),
     );
   }
 }

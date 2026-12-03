@@ -594,12 +594,19 @@ class DgutMeter extends StatelessWidget {
     required this.value,
     required this.ratio,
     this.color,
+    this.nameStyle,
+    this.valueStyle,
   });
 
   final String name;
   final String value;
   final double ratio;
   final Color? color;
+
+  /// 需要更醒目时覆写字号（「我的」页学分那三行用大一号）。
+  /// 不传就是规范里的 13/12。
+  final TextStyle? nameStyle;
+  final TextStyle? valueStyle;
 
   @override
   Widget build(BuildContext context) {
@@ -614,13 +621,18 @@ class DgutMeter extends StatelessWidget {
             children: [
               Text(
                 name,
-                style: DgutType.footnote.copyWith(
-                  color: c.ink2,
-                  fontWeight: FontWeight.w500,
-                ),
+                style:
+                    nameStyle ??
+                    DgutType.footnote.copyWith(
+                      color: c.ink2,
+                      fontWeight: FontWeight.w500,
+                    ),
               ),
               const Spacer(),
-              Text(value, style: DgutType.caption1.copyWith(color: c.ink3)),
+              Text(
+                value,
+                style: valueStyle ?? DgutType.caption1.copyWith(color: c.ink3),
+              ),
             ],
           ),
           const SizedBox(height: 6),

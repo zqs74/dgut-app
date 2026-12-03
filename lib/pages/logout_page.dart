@@ -6,6 +6,8 @@ import 'package:webview_flutter/webview_flutter.dart';
 
 import '../services/hot_water_service.dart';
 import '../services/session.dart';
+import '../store/credit_repository.dart';
+import '../store/score_repository.dart';
 import '../theme/dgut_tokens.dart';
 
 /// 退出登录。
@@ -75,6 +77,9 @@ class _LogoutPageState extends State<LogoutPage> {
     await Session.instance.clear();
     // 热水凭证也是"登录态"的一部分，退出时一并清掉，否则退出后还能开水
     await HotWaterService.instance.clearSession();
+    // 学分是登录后才有的数据，留在本机等于换个人登录还能看到上一个人的学分
+    await CreditRepository.instance.clear();
+    await ScoreRepository.instance.clear();
     if (mounted) Navigator.of(context).pop(true);
   }
 
