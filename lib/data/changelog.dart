@@ -22,9 +22,50 @@ class ChangelogEntry {
   final List<ChangelogSection> sections;
 }
 
-const String kCurrentVersion = '0.22.0';
+const String kCurrentVersion = '0.22.3';
 
 const List<ChangelogEntry> kChangelog = [
+  ChangelogEntry(
+    version: 'v0.22.3',
+    date: '2026-12-03',
+    sections: [
+      ChangelogSection(
+        title: '修复',
+        items: ['修复扫码时自动放大把镜头拉到超广角、画面反而更难看清', '双指缩放改成跟手：手势再快也不会卡住或跳档'],
+      ),
+    ],
+  ),
+
+  ChangelogEntry(
+    version: 'v0.22.2',
+    date: '2026-12-03',
+    sections: [
+      ChangelogSection(
+        title: '新增',
+        items: ['扫码页支持双指缩放和点击对焦', '扫不到时自动拉近，最多两倍出头'],
+      ),
+      ChangelogSection(
+        title: '调整',
+        items: ['扫码页按钮改用规范的 40×40 玻璃图标按钮'],
+      ),
+    ],
+  ),
+
+  ChangelogEntry(
+    version: 'v0.22.1',
+    date: '2026-12-03',
+    sections: [
+      ChangelogSection(
+        title: '新增',
+        items: ['扫码页支持从相册选一张图识别二维码', '二维码在画面里太小时，镜头自动拉近一档'],
+      ),
+      ChangelogSection(
+        title: '调整',
+        items: ['绑定面板去掉说明文字与「导入电脑端配置」入口，只留扫码和手填'],
+      ),
+    ],
+  ),
+
   ChangelogEntry(
     version: 'v0.22.0',
     date: '2026-12-03',

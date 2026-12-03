@@ -1,3 +1,5 @@
+import 'dart:ui' show ImageFilter;
+
 import 'package:flutter/material.dart';
 
 import '../theme/dgut_motion.dart';
@@ -200,6 +202,53 @@ class DgutRow extends StatelessWidget {
     }
 
     return DgutPressable(onTap: onTap, onLongPress: onLongPress, child: row);
+  }
+}
+
+/// 图标按钮（`.dg-iconbtn`）：规范里写的是 40×40；
+/// `glass: true` 走 `--glass` 那档，压在相机预览、封面图这类会动的画面上用。
+class DgutIconButton extends StatelessWidget {
+  const DgutIconButton({
+    super.key,
+    required this.icon,
+    this.onTap,
+    this.glass = false,
+    this.iconColor,
+  });
+
+  final IconData icon;
+  final VoidCallback? onTap;
+  final bool glass;
+  final Color? iconColor;
+
+  @override
+  Widget build(BuildContext context) {
+    final DgutColors c = context.dg;
+    Widget body = Container(
+      width: 40,
+      height: 40,
+      alignment: Alignment.center,
+      decoration: BoxDecoration(
+        color: glass ? c.bg.withValues(alpha: 0.72) : c.fill,
+        shape: BoxShape.circle,
+      ),
+      child: Icon(icon, size: 18, color: iconColor ?? c.ink2),
+    );
+    if (glass) {
+      body = ClipOval(
+        child: BackdropFilter(
+          filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
+          child: body,
+        ),
+      );
+    }
+    return DgutPressable(
+      onTap: onTap,
+      pressedScale: 0.96,
+      pressedOpacity: 1,
+      radius: const BorderRadius.all(Radius.circular(DgutRadius.full)),
+      child: body,
+    );
   }
 }
 

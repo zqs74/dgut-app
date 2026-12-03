@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
@@ -11,7 +12,6 @@ import '../components/dgut_confirm_sheet.dart';
 import '../components/dgut_page_scaffold.dart';
 import '../components/dgut_wip.dart';
 import '../model/hot_water_models.dart';
-import '../services/hot_water_config_picker.dart';
 import '../services/hot_water_service.dart';
 import '../theme/dgut_tokens.dart';
 import 'hot_water_history_page.dart';
@@ -68,7 +68,7 @@ class _HotWaterPageState extends State<HotWaterPage> {
     if (mounted && _service.config.imei.isEmpty) await _openDeviceActions();
   }
 
-  /// 设备设置入口：扫码（首选）/ 手动填号 / 导入电脑端配置（旧路径，留作兜底）。
+  /// 设备设置入口：扫码（首选）/ 手动填号。
   Future<void> _openDeviceActions() async {
     final _DeviceAction? action = await showModalBottomSheet<_DeviceAction>(
       context: context,
@@ -81,8 +81,6 @@ class _HotWaterPageState extends State<HotWaterPage> {
         await _scanDevice();
       case _DeviceAction.manual:
         await _enterDeviceCode();
-      case _DeviceAction.import:
-        await _importConfigFile();
     }
   }
 
@@ -121,35 +119,6 @@ class _HotWaterPageState extends State<HotWaterPage> {
           : '这台设备已经绑定过了',
     );
     if (changed && _service.loggedIn) await _refresh();
-  }
-
-  Future<void> _importConfigFile() async {
-    final String? raw;
-    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
-      try {
-        raw = await HotWaterConfigPicker.pickJson();
-      } catch (e) {
-        if (!mounted) return;
-        showDgutToast(context, '打开配置文件失败：$e');
-        return;
-      }
-    } else {
-      raw = await showModalBottomSheet<String>(
-        context: context,
-        isScrollControlled: true,
-        backgroundColor: Colors.transparent,
-        builder: (_) => const _HotWaterConfigSheet(),
-      );
-    }
-    if (raw == null || !mounted) return;
-    try {
-      await _service.importConfigJson(raw);
-      if (!mounted) return;
-      showDgutToast(context, '电脑端配置已导入本机');
-    } catch (e) {
-      if (!mounted) return;
-      showDgutToast(context, '配置读取失败：$e');
-    }
   }
 
   Future<void> _toggleWater() async {
@@ -747,10 +716,10 @@ class _HotWaterLoginPageState extends State<_HotWaterLoginPage> {
   }
 }
 
-/// 设备设置面板的三个动作。
-enum _DeviceAction { scan, manual, import }
+/// 设备设置面板的两个动作。
+enum _DeviceAction { scan, manual }
 
-/// 设备绑定面板：扫码优先，手动与导入电脑端配置留作兜底。
+/// 设备绑定面板。
 class _HotWaterDeviceSheet extends StatelessWidget {
   const _HotWaterDeviceSheet();
 
@@ -782,16 +751,10 @@ class _HotWaterDeviceSheet extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: <Widget>[
               Text('绑定宿舍热水设备', style: DgutType.title3.copyWith(color: c.ink)),
-              const SizedBox(height: DgutSpace.s1),
-              Text(
-                '水表屏上印着一个二维码，扫它就能读出设备号。换宿舍重扫一次即可，不用再回电脑导配置。',
-                style: DgutType.footnote.copyWith(color: c.ink3, height: 1.55),
-              ),
               const SizedBox(height: DgutSpace.s2),
               if (canScan)
                 DgutRow(
                   title: '扫码绑定',
-                  subtitle: '对准水表屏上的二维码',
                   leading: Icon(
                     Icons.qr_code_scanner_rounded,
                     size: 18,
@@ -807,18 +770,8 @@ class _HotWaterDeviceSheet extends StatelessWidget {
                   size: 18,
                   color: c.ink2,
                 ),
-                onTap: () => Navigator.of(context).pop(_DeviceAction.manual),
-              ),
-              DgutRow(
-                title: '导入电脑端配置',
-                subtitle: '旧办法，扫码不可用时才用',
-                leading: Icon(
-                  Icons.file_open_outlined,
-                  size: 18,
-                  color: c.ink2,
-                ),
                 showDivider: false,
-                onTap: () => Navigator.of(context).pop(_DeviceAction.import),
+                onTap: () => Navigator.of(context).pop(_DeviceAction.manual),
               ),
             ],
           ),
@@ -929,7 +882,31 @@ class _HotWaterScanPageState extends State<_HotWaterScanPage>
     detectionSpeed: DetectionSpeed.noDuplicates,
   );
   StreamSubscription<Object?>? _subscription;
+  Timer? _focusTimer;
+  Timer? _zoomFlush;
   bool _handled = false;
+  bool _torchOn = false;
+  Offset? _focusPoint;
+  double? _pendingZoom;
+  double _lastZoom = -1;
+
+  /// 用户一旦自己捏合过，就完全交给他，不再自动推镜头。
+  bool _userZoomed = false;
+  double _gestureZoomStart = 0.35;
+  DateTime _lastAutoZoomAt = DateTime.fromMillisecondsSinceEpoch(0);
+
+  /// 自动放大只往上走，绝不回到广角端。
+  ///
+  /// CameraX 的 linearZoom 是「minZoomRatio…maxZoomRatio」的线性映射，而这台机器的
+  /// minZoomRatio 落在超广角上——只要往 0 走画面就跳成广角，扫码反而更难。
+  /// 所以下限钉在这里，自动放大从当前倍率往上叠，永远不主动下调。
+  static const double _zoomFloor = 0.28;
+
+  /// 二维码宽度占画面宽度低于这个比例，就算离得太远。
+  static const double _nearEnough = 0.30;
+
+  /// 手机张合一次（scale 2）对应的 linearZoom 变化量。
+  static const double _zoomSpan = 0.45;
 
   @override
   void initState() {
@@ -961,179 +938,252 @@ class _HotWaterScanPageState extends State<_HotWaterScanPage>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _focusTimer?.cancel();
+    _zoomFlush?.cancel();
     unawaited(_subscription?.cancel());
     _subscription = null;
     unawaited(_controller.dispose());
     super.dispose();
   }
 
-  void _onBarcode(BarcodeCapture capture) {
-    if (_handled) return;
+  /// 相机此刻的倍率。
+  ///
+  /// `value.zoomScale` 在拿到平台真实值之前是占位 1（那表示"1 倍率"，不是 linearZoom 1），
+  /// 直接拿去用会被当成"已经最大变焦"，所以 >= 0.99 一律不采信，退到自己记的值或下限。
+  double get _currentZoom {
+    if (_lastZoom > 0) return _lastZoom;
+    final double v = _controller.value.zoomScale;
+    if (!v.isFinite || v <= 0 || v >= 0.99) return _zoomFloor;
+    return v < _zoomFloor ? _zoomFloor : v;
+  }
+
+  /// 缩放走节流：手势再密，也每 40 ms 只往原生发一次，发的是最新值。
+  /// 每帧都发会让 CameraX 反复重配，画面卡顿，也不跟手。
+  void _applyZoom(double target) {
+    _pendingZoom = target.clamp(0.02, 1.0);
+    if (_zoomFlush?.isActive ?? false) return;
+    _zoomFlush = Timer(const Duration(milliseconds: 40), () {
+      final double? next = _pendingZoom;
+      _pendingZoom = null;
+      if (next == null || !mounted || !_controller.value.isRunning) return;
+      _lastZoom = next;
+      unawaited(_controller.setZoomScale(next).catchError((Object _) {}));
+    });
+  }
+
+  String? _deviceCodeOf(BarcodeCapture? capture) {
+    if (capture == null) return null;
     for (final Barcode barcode in capture.barcodes) {
       final String? raw = barcode.rawValue;
       if (raw == null) continue;
       if (HotWaterDeviceCode.parseImei(raw) == null) continue;
+      return raw;
+    }
+    return null;
+  }
+
+  void _onBarcode(BarcodeCapture capture) {
+    if (_handled) return;
+    final String? raw = _deviceCodeOf(capture);
+    if (raw != null) {
       _handled = true;
       Navigator.of(context).pop(raw);
       return;
     }
+    _nudgeZoomIfTiny(capture);
+  }
+
+  /// 检测到了码但它在画面里太小：往上推一点点，让下一帧更容易解出来。
+  /// 只在"已经看见码"时动手，不去猜用户是不是想扫远处。
+  void _nudgeZoomIfTiny(BarcodeCapture capture) {
+    if (_userZoomed) return;
+    final DateTime now = DateTime.now();
+    if (now.difference(_lastAutoZoomAt) < const Duration(milliseconds: 500)) {
+      return;
+    }
+    final Size frame = capture.size;
+    if (frame.width <= 0) return;
+    double? smallest;
+    for (final Barcode barcode in capture.barcodes) {
+      final double width = barcode.size.width;
+      if (width <= 0) continue;
+      final double ratio = width / frame.width;
+      if (smallest == null || ratio < smallest) smallest = ratio;
+    }
+    if (smallest == null || smallest >= _nearEnough) return;
+    final double current = _currentZoom;
+    if (current >= 0.92) return;
+    _lastAutoZoomAt = now;
+    // 一次只推一小档，边推边看；推到底就停，剩下的交给手指。
+    _applyZoom(current + 0.10);
+  }
+
+  Future<void> _toggleTorch() async {
+    try {
+      await _controller.toggleTorch();
+      if (mounted) setState(() => _torchOn = !_torchOn);
+    } catch (_) {}
+  }
+
+  void _focusAt(TapUpDetails details, Size size) {
+    if (size.isEmpty) return;
+    final Offset point = Offset(
+      (details.localPosition.dx / size.width).clamp(0.0, 1.0),
+      (details.localPosition.dy / size.height).clamp(0.0, 1.0),
+    );
+    unawaited(_controller.setFocusPoint(point).catchError((Object _) {}));
+    setState(() => _focusPoint = point);
+    _focusTimer?.cancel();
+    _focusTimer = Timer(const Duration(milliseconds: 900), () {
+      if (mounted) setState(() => _focusPoint = null);
+    });
+  }
+
+  Future<void> _scanFromGallery() async {
+    if (_handled) return;
+    final XFile? file;
+    try {
+      file = await ImagePicker().pickImage(source: ImageSource.gallery);
+    } catch (e) {
+      if (!mounted) return;
+      showDgutToast(context, '打开相册失败：$e');
+      return;
+    }
+    if (file == null || _handled) return;
+    final BarcodeCapture? capture;
+    try {
+      capture = await _controller.analyzeImage(
+        file.path,
+        formats: const <BarcodeFormat>[BarcodeFormat.qrCode],
+      );
+    } catch (e) {
+      if (!mounted) return;
+      showDgutToast(context, '识别失败：$e');
+      return;
+    }
+    final String? raw = _deviceCodeOf(capture);
+    if (raw != null) {
+      _handled = true;
+      if (mounted) Navigator.of(context).pop(raw);
+      return;
+    }
+    if (!mounted) return;
+    showDgutToast(context, '这张图里没找到水表二维码');
   }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: Colors.black,
-      body: Stack(
-        children: <Widget>[
-          MobileScanner(controller: _controller),
-          // 取景框：只做视觉引导，识别范围仍是整幅画面
-          Center(
-            child: FractionallySizedBox(
-              widthFactor: 0.68,
-              child: AspectRatio(
-                aspectRatio: 1,
-                child: Container(
-                  decoration: BoxDecoration(
-                    border: Border.all(
-                      color: Colors.white.withValues(alpha: 0.9),
-                      width: 2,
-                    ),
-                    borderRadius: BorderRadius.circular(DgutRadius.r4),
-                  ),
-                ),
-              ),
-            ),
-          ),
-          SafeArea(
-            child: Padding(
-              padding: const EdgeInsets.all(DgutSpace.pad),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: <Widget>[
-                  DgutPressable(
-                    onTap: () => Navigator.of(context).pop(),
-                    child: Container(
-                      padding: const EdgeInsets.all(DgutSpace.s1),
-                      decoration: BoxDecoration(
-                        color: Colors.black.withValues(alpha: 0.45),
-                        shape: BoxShape.circle,
-                      ),
-                      child: const Icon(
-                        Icons.close_rounded,
-                        size: 20,
-                        color: Colors.white,
-                      ),
-                    ),
-                  ),
-                  const Spacer(),
-                  Container(
-                    width: double.infinity,
-                    padding: const EdgeInsets.all(DgutSpace.s2),
-                    decoration: BoxDecoration(
-                      color: Colors.black.withValues(alpha: 0.45),
-                      borderRadius: BorderRadius.circular(DgutRadius.r2),
-                    ),
-                    child: Text(
-                      '对准水表屏上那个二维码。扫到的地址里 MAC= 后面就是设备号。',
-                      style: DgutType.footnote.copyWith(
-                        color: Colors.white,
-                        height: 1.5,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _HotWaterConfigSheet extends StatefulWidget {
-  const _HotWaterConfigSheet();
-
-  @override
-  State<_HotWaterConfigSheet> createState() => _HotWaterConfigSheetState();
-}
-
-class _HotWaterConfigSheetState extends State<_HotWaterConfigSheet> {
-  final TextEditingController _controller = TextEditingController();
-  String? _error;
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
-
-  void _submit() {
-    try {
-      HotWaterConfig.fromJsonString(_controller.text.trim());
-      Navigator.of(context).pop(_controller.text.trim());
-    } catch (_) {
-      setState(() => _error = '请粘贴电脑端 scripts/config.json 的完整内容');
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final DgutColors c = context.dg;
-    return SafeArea(
-      top: false,
-      child: Padding(
-        padding: EdgeInsets.fromLTRB(
-          DgutSpace.s2,
-          0,
-          DgutSpace.s2,
-          MediaQuery.viewInsetsOf(context).bottom + DgutSpace.s2,
-        ),
-        child: Container(
-          padding: const EdgeInsets.all(DgutSpace.pad),
-          decoration: BoxDecoration(
-            color: c.bg,
-            borderRadius: BorderRadius.circular(DgutRadius.r4),
-          ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
+      body: LayoutBuilder(
+        builder: (BuildContext context, BoxConstraints constraints) {
+          final Size size = constraints.biggest;
+          return Stack(
             children: <Widget>[
-              Text('导入电脑端配置', style: DgutType.title3.copyWith(color: c.ink)),
-              const SizedBox(height: DgutSpace.s1),
-              Text(
-                '通过文件选择器打开电脑端 scripts/config.json。只读取 OpenID、设备号和房间信息，电脑端 token 会被丢弃。',
-                style: DgutType.footnote.copyWith(color: c.ink3, height: 1.55),
+              Positioned.fill(
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  // 点哪儿对哪儿：坐标归一化到 0..1，原生那边按比例换算。
+                  onTapUp: (TapUpDetails d) => _focusAt(d, size),
+                  onScaleStart: (ScaleStartDetails _) {
+                    _gestureZoomStart = _currentZoom;
+                  },
+                  onScaleUpdate: (ScaleUpdateDetails d) {
+                    // 单指的 scale 恒为 1，这里只管两指。
+                    if (d.pointerCount < 2) return;
+                    _userZoomed = true;
+                    _applyZoom(
+                      _gestureZoomStart + (d.scale - 1) * _zoomSpan,
+                    );
+                  },
+                  child: MobileScanner(controller: _controller),
+                ),
               ),
-              const SizedBox(height: DgutSpace.s2),
-              TextField(
-                controller: _controller,
-                minLines: 3,
-                maxLines: 7,
-                keyboardType: TextInputType.multiline,
-                decoration: InputDecoration(
-                  hintText: '{"openId":"…","imei":"…"}',
-                  errorText: _error,
-                  border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(DgutRadius.r2),
+              // 取景框：只做视觉引导，识别范围仍是整幅画面
+              IgnorePointer(
+                child: Center(
+                  child: FractionallySizedBox(
+                    widthFactor: 0.68,
+                    child: AspectRatio(
+                      aspectRatio: 1,
+                      child: Container(
+                        decoration: BoxDecoration(
+                          border: Border.all(
+                            color: Colors.white.withValues(alpha: 0.9),
+                            width: 2,
+                          ),
+                          borderRadius: BorderRadius.circular(DgutRadius.r4),
+                        ),
+                      ),
+                    ),
                   ),
                 ),
               ),
-              const SizedBox(height: DgutSpace.s2),
-              DgutButton(
-                label: '保存到本机',
-                variant: DgutButtonVariant.filled,
-                block: true,
-                onTap: _submit,
+              if (_focusPoint != null)
+                IgnorePointer(
+                  child: Align(
+                    alignment: Alignment(
+                      _focusPoint!.dx * 2 - 1,
+                      _focusPoint!.dy * 2 - 1,
+                    ),
+                    child: Container(
+                      width: 56,
+                      height: 56,
+                      decoration: BoxDecoration(
+                        border: Border.all(
+                          color: Colors.white.withValues(alpha: 0.9),
+                          width: 1.5,
+                        ),
+                        borderRadius: BorderRadius.circular(DgutRadius.r1),
+                      ),
+                    ),
+                  ),
+                ),
+              SafeArea(
+                child: Padding(
+                  padding: const EdgeInsets.all(DgutSpace.pad),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: <Widget>[
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: <Widget>[
+                          DgutIconButton(
+                            icon: Icons.close_rounded,
+                            glass: true,
+                            onTap: () => Navigator.of(context).pop(),
+                          ),
+                          DgutIconButton(
+                            icon: _torchOn
+                                ? Icons.flashlight_on_rounded
+                                : Icons.flashlight_off_rounded,
+                            glass: true,
+                            onTap: _toggleTorch,
+                          ),
+                        ],
+                      ),
+                      const Spacer(),
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: <Widget>[
+                          DgutIconButton(
+                            icon: Icons.photo_library_outlined,
+                            glass: true,
+                            onTap: _scanFromGallery,
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
               ),
             ],
-          ),
-        ),
+          );
+        },
       ),
     );
   }
 }
-
 class _InlineNotice extends StatelessWidget {
   const _InlineNotice({
     required this.text,
