@@ -49,3 +49,8 @@ app.*.map.json
 
 # 本地探测产物（含真实成绩数据，不入库）
 .probe/
+
+# 发版物料（26 MB/版，只在 release 目录，不进 git）
+/release/
+# 更新物料服务的运行日志
+/tools/feed-logs/

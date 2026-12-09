@@ -5,13 +5,20 @@ class UpdateInfo {
     required this.apkUrl,
     required this.notes,
     required this.sizeBytes,
+    this.sha256 = '',
   });
 
-  /// 远端版本号，已去掉前缀 v，如 "0.4.0"
+  /// 远端版本号，已去掉前缀 v，如 "0.25.0"
   final String version;
   final String apkUrl;
   final String notes;
   final int sizeBytes;
+
+  /// 整包 SHA256（小写十六进制）。自建源一定给；GitHub 备份源老接口可能没有，
+  /// 空串表示「这个源不提供校验」，此时跳过校验而不是判失败。
+  final String sha256;
+
+  bool get hasSha256 => sha256.length == 64;
 
   String get sizeLabel {
     if (sizeBytes <= 0) return '';

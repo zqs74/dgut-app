@@ -20,7 +20,7 @@ publish_to: 'none' # Remove this line if you wish to publish to pub.dev
 # 原因：设备上历史安装过 versionCode 2032 的 0.14.0（不是从当前仓库构建的），
 # 系统会把 versionCode 更小的新包当成降级，直接拒绝安装
 # （INSTALL_FAILED_VERSION_DOWNGRADE）。以后递增这个数就行，不要退回两位数。
-version: 0.24.1+2059
+version: 0.25.0+2061
 
 environment:
   sdk: ^3.13.7
@@ -39,9 +39,11 @@ dependencies:
   # Use with the CupertinoIcons class for iOS style icons.
   cupertino_icons: ^1.0.8
 
-  # 自动更新：拉 GitHub Releases 清单、下载 apk 到应用私有目录
+  # 自动更新：主源自建清单（带 SHA256）、备份源 GitHub Releases，下载 apk 到应用私有目录
   # 只用纯 Dart 的 http；不用 path_provider（它是原生插件，Windows 构建需要开发者模式建符号链接）
   http: ^1.2.0
+  # 安装包下载完按清单里的 SHA256 校验，传坏了先拦下，不交给系统安装器
+  crypto: ^3.0.6
 
   # 本机存储：课表、学期日历、覆盖层、设置。
   # 四端（Android / iOS / Web / Windows）都有实现；不用 sqflite —— 它没有 Web 与 Windows 实现

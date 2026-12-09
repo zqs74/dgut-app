@@ -127,6 +127,37 @@ class HotWaterService extends ChangeNotifier {
     _error = null;
   }
 
+  /// 手动填 openId。
+  ///
+  /// openId 是热水平台的用户主键，只能由微信小程序用 `wx.login()` 换回来，本机拿不到，
+  /// 所以留一个手动入口。换微信号、重装、清数据之后才需要动它。
+  ///
+  /// 换了 openId 就把旧凭证丢掉：那份 JWT 绑的是上一个微信用户。
+  Future<void> saveOpenId(String raw) async {
+    final String openId = raw.trim();
+    if (openId.length < 16) {
+      throw const FormatException('openId 至少 16 位，是一串 o 开头的长字符串');
+    }
+    final bool changed = openId != _config.openId;
+    await saveConfig(
+      HotWaterConfig(
+        openId: openId,
+        imei: _config.imei,
+        userId: _config.userId,
+        userName: _config.userName,
+        roomId: _config.roomId,
+        nodeId: _config.nodeId,
+      ),
+    );
+    if (changed) {
+      _token = null;
+      _snapshot = null;
+      _loginRequired = true;
+      await Store.instance.remove(sessionKey);
+      notifyListeners();
+    }
+  }
+
   /// 扫码绑定设备：从二维码原文里取设备号写进本机配置。
   ///
   /// 只动 `imei`，已登录拿到的 openId/userId 全部保留——换宿舍重扫一次就够，

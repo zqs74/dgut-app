@@ -81,7 +81,28 @@ class _HotWaterPageState extends State<HotWaterPage> {
         await _scanDevice();
       case _DeviceAction.manual:
         await _enterDeviceCode();
+      case _DeviceAction.openId:
+        await _enterOpenId();
     }
+  }
+
+  Future<void> _enterOpenId() async {
+    final String? raw = await showModalBottomSheet<String>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (_) => _HotWaterOpenIdSheet(initial: _service.config.openId),
+    );
+    if (raw == null || !mounted) return;
+    try {
+      await _service.saveOpenId(raw);
+    } on FormatException catch (e) {
+      if (!mounted) return;
+      showDgutToast(context, e.message);
+      return;
+    }
+    if (!mounted) return;
+    showDgutToast(context, '已保存 openId，请重新连接热水服务');
   }
 
   Future<void> _scanDevice() async {
@@ -716,8 +737,8 @@ class _HotWaterLoginPageState extends State<_HotWaterLoginPage> {
   }
 }
 
-/// 设备设置面板的两个动作。
-enum _DeviceAction { scan, manual }
+/// 热水服务设置面板的三个动作。
+enum _DeviceAction { scan, manual, openId }
 
 /// 设备绑定面板。
 class _HotWaterDeviceSheet extends StatelessWidget {
@@ -750,7 +771,7 @@ class _HotWaterDeviceSheet extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: <Widget>[
-              Text('绑定宿舍热水设备', style: DgutType.title3.copyWith(color: c.ink)),
+              Text('热水服务设置', style: DgutType.title3.copyWith(color: c.ink)),
               const SizedBox(height: DgutSpace.s2),
               if (canScan)
                 DgutRow(
@@ -770,8 +791,105 @@ class _HotWaterDeviceSheet extends StatelessWidget {
                   size: 18,
                   color: c.ink2,
                 ),
-                showDivider: false,
                 onTap: () => Navigator.of(context).pop(_DeviceAction.manual),
+              ),
+              DgutRow(
+                title: '填写 openId',
+                subtitle: '登录身份标识，换微信号或重装后才需要改',
+                leading: Icon(Icons.badge_outlined, size: 18, color: c.ink2),
+                showDivider: false,
+                onTap: () => Navigator.of(context).pop(_DeviceAction.openId),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 手填 openId。它是热水平台的用户主键，只能由微信小程序换回来，本机拿不到，
+/// 所以给一个手动入口；填一次之后登录会自己记住。
+class _HotWaterOpenIdSheet extends StatefulWidget {
+  const _HotWaterOpenIdSheet({required this.initial});
+
+  final String initial;
+
+  @override
+  State<_HotWaterOpenIdSheet> createState() => _HotWaterOpenIdSheetState();
+}
+
+class _HotWaterOpenIdSheetState extends State<_HotWaterOpenIdSheet> {
+  late final TextEditingController _controller = TextEditingController(
+    text: widget.initial,
+  );
+  String? _error;
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    final String openId = _controller.text.trim();
+    if (openId.length < 16) {
+      setState(() => _error = 'openId 是一串 o 开头、28 位的长字符串');
+      return;
+    }
+    Navigator.of(context).pop(openId);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final DgutColors c = context.dg;
+    return SafeArea(
+      top: false,
+      child: Padding(
+        padding: EdgeInsets.fromLTRB(
+          DgutSpace.s2,
+          0,
+          DgutSpace.s2,
+          MediaQuery.viewInsetsOf(context).bottom + DgutSpace.s2,
+        ),
+        child: Container(
+          padding: const EdgeInsets.all(DgutSpace.pad),
+          decoration: BoxDecoration(
+            color: c.bg,
+            borderRadius: BorderRadius.circular(DgutRadius.r4),
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              Text('填写 openId', style: DgutType.title3.copyWith(color: c.ink)),
+              const SizedBox(height: DgutSpace.s1),
+              Text(
+                '这是热水平台的用户主键，只能由微信小程序换回来。填一次，登录后会自动记住；'
+                '换微信号、重装 App 或清数据之后才需要重填。',
+                style: DgutType.footnote.copyWith(color: c.ink3, height: 1.55),
+              ),
+              const SizedBox(height: DgutSpace.s2),
+              TextField(
+                controller: _controller,
+                keyboardType: TextInputType.text,
+                autocorrect: false,
+                enableSuggestions: false,
+                decoration: InputDecoration(
+                  hintText: '以 o 开头的 28 位字符串',
+                  errorText: _error,
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(DgutRadius.r2),
+                  ),
+                ),
+                onSubmitted: (_) => _submit(),
+              ),
+              const SizedBox(height: DgutSpace.s2),
+              DgutButton(
+                label: '保存',
+                variant: DgutButtonVariant.filled,
+                block: true,
+                onTap: _submit,
               ),
             ],
           ),

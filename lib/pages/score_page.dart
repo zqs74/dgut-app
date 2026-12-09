@@ -172,6 +172,12 @@ class _ScorePageState extends State<ScorePage> {
   bool _fetching = false;
   bool _fromCache = false;
 
+  /// 学期筛选；null = 全部
+  String? _term;
+
+  /// 必修/选修筛选
+  _Nature _nature = _Nature.all;
+
   bool get _android =>
       !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
 
@@ -193,7 +199,7 @@ class _ScorePageState extends State<ScorePage> {
     if (!mounted) return;
     if (cached.isNotEmpty) {
       setState(() {
-        _scores = cached;
+        _scores = ScoreParser.mergeRetakes(cached);
         _fetchedAt = at;
         _fromCache = true;
       });
@@ -326,7 +332,7 @@ class _ScorePageState extends State<ScorePage> {
     }
 
     final String all = buf.toString();
-    final List<DgutScore> list = ScoreParser.parse(all);
+    final List<DgutScore> list = ScoreParser.mergeRetakes(ScoreParser.parse(all));
     if (list.isEmpty) {
       _fail('没读到成绩（抓到  字符），页面结构可能变了');
       return;
@@ -392,10 +398,46 @@ class _ScorePageState extends State<ScorePage> {
     return _fromCache ? '上次读取 $when' : '更新于 $when';
   }
 
+  /// 用得到的学期，新的在前
+  List<String> get _terms {
+    final List<String> out = <String>[];
+    for (final DgutScore s in _scores ?? const <DgutScore>[]) {
+      final String t = s.termLabel;
+      if (!out.contains(t)) out.add(t);
+    }
+    out.sort((String a, String b) {
+      final bool an = a.startsWith(RegExp(r'\d'));
+      final bool bn = b.startsWith(RegExp(r'\d'));
+      if (an != bn) return an ? -1 : 1;
+      return b.compareTo(a);
+    });
+    return out;
+  }
+
+  /// 当前选中的学期；数据刷新后该学期没了就退回全部
+  String? get _activeTerm {
+    final String? t = _term;
+    if (t == null) return null;
+    return _terms.contains(t) ? t : null;
+  }
+
+  /// 学期 + 必修/选修两层筛选后的行
+  List<DgutScore> get _visible {
+    final String? term = _activeTerm;
+    return <DgutScore>[
+      for (final DgutScore s in _scores ?? const <DgutScore>[])
+        if ((term == null || s.termLabel == term) &&
+            (_nature == _Nature.all ||
+                (_nature == _Nature.elective ? s.isElective : !s.isElective)))
+          s,
+    ];
+  }
+
   @override
   Widget build(BuildContext context) {
     final DgutColors c = context.dg;
-    final List<DgutScore> scores = _scores ?? const <DgutScore>[];
+    final List<DgutScore> all = _scores ?? const <DgutScore>[];
+    final List<DgutScore> rows = _visible;
 
     return Scaffold(
       backgroundColor: c.bg,
@@ -422,9 +464,9 @@ class _ScorePageState extends State<ScorePage> {
                     ),
                   ),
                 ],
-                if (scores.isEmpty && _fetching)
+                if (all.isEmpty && _fetching)
                   _Notice(text: _status.isEmpty ? '正在读取' : _status),
-                if (scores.isEmpty && !_fetching && _error == null) ...<Widget>[
+                if (all.isEmpty && !_fetching && _error == null) ...<Widget>[
                   _Notice(text: _status.isEmpty ? '还没有成绩数据' : _status),
                   const SizedBox(height: DgutSpace.s2),
                   Center(
@@ -435,12 +477,12 @@ class _ScorePageState extends State<ScorePage> {
                     ),
                   ),
                 ],
-                if (scores.isNotEmpty) ...<Widget>[
+                if (all.isNotEmpty) ...<Widget>[
                   if (_fetching)
                     _Notice(text: _status.isEmpty ? '正在更新' : _status),
-                  _Summary(scores: scores),
-                  const SizedBox(height: DgutSpace.s2),
-                  for (final DgutScore s in scores) _ScoreRow(score: s),
+                  _filters(),
+                  _Summary(scores: rows),
+                  ..._groups(rows),
                 ],
               ],
             ),
@@ -449,6 +491,123 @@ class _ScorePageState extends State<ScorePage> {
       ),
     );
   }
+
+  /// 两排筛选档：学期一排、必修/选修一排
+  Widget _filters() {
+    return Padding(
+      padding: const EdgeInsets.only(
+        top: DgutSpace.s2,
+        bottom: DgutSpace.s2,
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          Wrap(
+            spacing: DgutSpace.s1,
+            runSpacing: DgutSpace.s1,
+            children: <Widget>[
+              _filter('全部', _activeTerm == null, () {
+                setState(() => _term = null);
+              }),
+              for (final String t in _terms)
+                _filter(t, _activeTerm == t, () {
+                  setState(() => _term = t);
+                }),
+            ],
+          ),
+          const SizedBox(height: DgutSpace.s1),
+          Wrap(
+            spacing: DgutSpace.s1,
+            runSpacing: DgutSpace.s1,
+            children: <Widget>[
+              for (final _Nature n in _Nature.values)
+                _filter(n.label, _nature == n, () {
+                  setState(() => _nature = n);
+                }),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// 筛选档就是按钮的两档外观：选中蓝底、未选灰底，不另造控件
+  Widget _filter(String label, bool on, VoidCallback onTap) => DgutButton(
+    label: label,
+    size: DgutButtonSize.sm,
+    variant: on ? DgutButtonVariant.filled : DgutButtonVariant.gray,
+    onTap: onTap,
+  );
+
+  /// 学期分组 → 学期内必修/选修两段
+  List<Widget> _groups(List<DgutScore> rows) {
+    if (rows.isEmpty) {
+      return <Widget>[
+        DgutStatLine(
+          padding: const EdgeInsets.only(top: DgutSpace.s2),
+          spans: <InlineSpan>[
+            dgutPlain('${_activeTerm ?? '全部学期'}没有${_nature.label}成绩'),
+          ],
+        ),
+      ];
+    }
+
+    final List<Widget> out = <Widget>[];
+    for (final String term in _terms) {
+      final List<DgutScore> inTerm = rows
+          .where((DgutScore s) => s.termLabel == term)
+          .toList(growable: false);
+      if (inTerm.isEmpty) continue;
+      out
+        ..add(DgutGroupHead(title: term))
+        ..add(_statLine(ScoreParser.summarize(inTerm)));
+      for (final (String label, List<DgutScore> part) in _split(inTerm)) {
+        if (part.isEmpty) continue;
+        final ScoreSummary ps = ScoreParser.summarize(part);
+        // 已经按必修/选修筛过时不再挂段标题：段里只剩一种，标题是废话
+        if (_nature == _Nature.all) {
+          out.add(
+            DgutGroupHead(
+              title: '$label ${part.length} 门'
+                  '${ps.average == null ? '' : ' · 均分 ${_one(ps.average!)}'}',
+            ),
+          );
+        }
+        for (int i = 0; i < part.length; i++) {
+          out.add(_ScoreRow(score: part[i], last: i == part.length - 1));
+        }
+      }
+    }
+    return out;
+  }
+
+  Widget _statLine(ScoreSummary s) => DgutStatLine(
+    padding: EdgeInsets.zero,
+    spans: <InlineSpan>[
+      dgutStrong(context, '${s.count}'),
+      dgutPlain(' 门'),
+      if (s.average != null) ...<InlineSpan>[
+        dgutPlain(' · 加权平均 '),
+        dgutStrong(context, _one(s.average!)),
+      ],
+    ],
+  );
+
+  /// 学期内两段：必修在前；教务「课程属性」没填的按必修算
+  List<(String, List<DgutScore>)> _split(List<DgutScore> term) {
+    final List<DgutScore> required = <DgutScore>[];
+    final List<DgutScore> elective = <DgutScore>[];
+    for (final DgutScore s in term) {
+      if (s.isElective) {
+        elective.add(s);
+      } else {
+        required.add(s);
+      }
+    }
+    return <(String, List<DgutScore>)>[('必修', required), ('选修', elective)];
+  }
+
+  static String _one(double v) => v.toStringAsFixed(1);
 }
 
 class _Summary extends StatelessWidget {
@@ -480,16 +639,18 @@ class _Summary extends StatelessWidget {
 }
 
 class _ScoreRow extends StatelessWidget {
-  const _ScoreRow({required this.score});
+  const _ScoreRow({required this.score, required this.last});
 
   final DgutScore score;
+
+  /// 一段的最后一行不画分隔线：段与段之间已经隔着标题
+  final bool last;
 
   @override
   Widget build(BuildContext context) {
     final DgutColors c = context.dg;
     final List<String> meta = <String>[
       if (score.credit.isNotEmpty) '${score.credit} 学分',
-      if (score.nature.isNotEmpty) score.nature,
       if (score.examWay.isNotEmpty) score.examWay,
       if (score.examNature.isNotEmpty) score.examNature,
     ];
@@ -497,7 +658,9 @@ class _ScoreRow extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.symmetric(vertical: 12),
       decoration: BoxDecoration(
-        border: Border(bottom: BorderSide(color: c.line, width: 0.5)),
+        border: last
+            ? null
+            : Border(bottom: BorderSide(color: c.line, width: 0.5)),
       ),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.center,
@@ -534,6 +697,17 @@ class _ScoreRow extends StatelessWidget {
       ),
     );
   }
+}
+
+/// 必修/选修筛选档
+enum _Nature {
+  all('全部'),
+  required('必修'),
+  elective('选修');
+
+  const _Nature(this.label);
+
+  final String label;
 }
 
 class _Notice extends StatelessWidget {

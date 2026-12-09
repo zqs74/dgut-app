@@ -22,9 +22,43 @@ class ChangelogEntry {
   final List<ChangelogSection> sections;
 }
 
-const String kCurrentVersion = '0.24.1';
+const String kCurrentVersion = '0.25.0';
 
 const List<ChangelogEntry> kChangelog = [
+  ChangelogEntry(
+    version: 'v0.25.0',
+    date: '2026-12-09',
+    sections: [
+      ChangelogSection(
+        title: '优化',
+        items: [
+          '检查更新改走自建更新源，不再受 GitHub 连不上影响',
+          '安装包下载完先校验 SHA256，传坏自动拦下重试',
+        ],
+      ),
+      ChangelogSection(
+        title: '调整',
+        items: ['GitHub Releases 降为备份源，主源不通才查'],
+      ),
+    ],
+  ),
+  ChangelogEntry(
+    version: 'v0.24.2',
+    date: '2026-12-04',
+    sections: [
+      ChangelogSection(
+        title: '新增',
+        items: [
+          '成绩按学期分组，每个学期下再分必修与选修两段',
+          '成绩页可按学期筛选，也可只看必修或只看选修',
+        ],
+      ),
+      ChangelogSection(
+        title: '调整',
+        items: ['同一学期同一门课的重修记录只留最高分那一条'],
+      ),
+    ],
+  ),
   ChangelogEntry(
     version: 'v0.24.1',
     date: '2026-12-04',

@@ -51,6 +51,16 @@ class DgutScore {
   String get category => pick(<String>['课程性质']);
   String get term => pick(<String>['开课学期', '学期']);
 
+  /// 学期显示名。教务没填时照样能分组，不然空字符串会被当成一个学期
+  String get termLabel => term.isEmpty ? '未标学期' : term;
+
+  /// 课程编号：同一门课重修时学期不同、编号相同
+  String get code => pick(<String>['课程编号', '课程代码']);
+
+  /// 是不是选修。教务这一列只写必修/选修；没填按必修算
+  /// （2026-12-03 实测的 51 门里没有空值，留着是防改版后整列消失）
+  bool get isElective => nature.contains('选');
+
   /// 分数是否为数字（「优秀」「合格」这类不是）
   bool get isNumeric => double.tryParse(score) != null;
 
@@ -76,6 +86,37 @@ class ScoreParser {
       out.add(s);
     }
     return out;
+  }
+
+  /// 合并重修记录：同一学期同一门课只留一条最高分。
+  ///
+  /// 教务把「重修一 61」和「正常考试 53」当两行给出来，按学期分组后并排
+  /// 看着像重复数据；分数高的那条才是最终认定的成绩。
+  static List<DgutScore> mergeRetakes(List<DgutScore> scores) {
+    final List<DgutScore> out = <DgutScore>[];
+    final Map<String, int> seen = <String, int>{};
+    for (final DgutScore s in scores) {
+      final String key = '${s.termLabel}\u0000'
+          '${s.code.isEmpty ? s.course : s.code}';
+      final int? at = seen[key];
+      if (at == null) {
+        seen[key] = out.length;
+        out.add(s);
+        continue;
+      }
+      if (_betterThan(s, out[at])) out[at] = s;
+    }
+    return out;
+  }
+
+  /// 分数高的算认定成绩；分数一样（或都不是数字）时留带重修标记的那条
+  static bool _betterThan(DgutScore a, DgutScore b) {
+    final double? sa = a.numericScore;
+    final double? sb = b.numericScore;
+    if (sa != null && sb != null && sa != sb) return sa > sb;
+    if (sa != null && sb == null) return true;
+    if (sa == null && sb != null) return false;
+    return a.examNature.contains('重修') && !b.examNature.contains('重修');
   }
 
   /// 简单统计：门数、加权平均分（只算数字成绩且有学分的）
