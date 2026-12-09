@@ -33,8 +33,6 @@ class _UpdateSheetState extends State<_UpdateSheet>
   UpdateInfo? _info;
   double _progress = 0;
   String? _error;
-  String _permissionHint = '需要允许安装未知应用';
-
   /// 失败发生在下载阶段时，「重试」应该重下而不是重新检查
   bool _failedOnDownload = false;
 
@@ -113,7 +111,6 @@ class _UpdateSheetState extends State<_UpdateSheet>
       setState(() {
         if (e.needsInstallPermission) {
           _phase = _Phase.needPermission;
-          _permissionHint = e.message;
         } else {
           _phase = _Phase.error;
           _error = e.message;
@@ -206,41 +203,24 @@ class _UpdateSheetState extends State<_UpdateSheet>
               ),
             ),
             const SizedBox(width: 12),
-            Text('正在检查新版本…',
+            Text('正在查更新源…',
                 style: DgutType.subhead.copyWith(color: c.ink2)),
           ],
         );
 
       case _Phase.latest:
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text('已是最新版本',
-                style: DgutType.body.copyWith(
-                    color: c.ink, fontWeight: FontWeight.w600)),
-            const SizedBox(height: 6),
-            Text('当前 v$kCurrentVersion',
-                style: DgutType.footnote.copyWith(color: c.ink3)),
-          ],
-        );
+        return Text('已是最新 v$kCurrentVersion',
+            style: DgutType.body.copyWith(
+                color: c.ink, fontWeight: FontWeight.w600));
 
       case _Phase.available:
         final UpdateInfo info = _info!;
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.baseline,
-              textBaseline: TextBaseline.alphabetic,
-              children: [
-                Text('发现新版本 v${info.version}',
-                    style: DgutType.body.copyWith(
-                        color: c.ink, fontWeight: FontWeight.w600)),
-                const SizedBox(width: 8),
-                Text('当前 v$kCurrentVersion',
-                    style: DgutType.footnote.copyWith(color: c.ink3)),
-              ],
-            ),
+            Text('新版本 v${info.version}',
+                style: DgutType.body.copyWith(
+                    color: c.ink, fontWeight: FontWeight.w600)),
             if (info.notes.isNotEmpty) ...[
               const SizedBox(height: 10),
               Container(
@@ -273,16 +253,21 @@ class _UpdateSheetState extends State<_UpdateSheet>
       case _Phase.downloading:
         final bool known = _progress >= 0;
         final double value = known ? _progress : 0;
+        final int total = _info?.sizeBytes ?? 0;
+        final String sizeText = total > 0
+            ? '${(value * total / 1048576).toStringAsFixed(1)} / ${(total / 1048576).toStringAsFixed(1)} MB'
+            : '';
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Row(
               children: [
-                Text('正在下载…',
+                Text(known ? '下载中 ${(value * 100).round()}%' : '下载中…',
                     style: DgutType.body.copyWith(color: c.ink)),
                 const Spacer(),
-                Text(known ? '${(value * 100).round()}%' : '下载中',
-                    style: DgutType.footnote.copyWith(color: c.ink3)),
+                if (sizeText.isNotEmpty)
+                  Text(sizeText,
+                      style: DgutType.footnote.copyWith(color: c.ink3)),
               ],
             ),
             const SizedBox(height: 10),
@@ -302,13 +287,9 @@ class _UpdateSheetState extends State<_UpdateSheet>
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text('需要允许安装',
+            Text('需要允许安装未知应用',
                 style: DgutType.body.copyWith(
                     color: c.ink, fontWeight: FontWeight.w600)),
-            const SizedBox(height: 6),
-            Text(_permissionHint,
-                style: DgutType.footnote
-                    .copyWith(color: c.ink3, height: 1.6)),
             const SizedBox(height: DgutSpace.s2),
             Row(
               children: [
@@ -325,27 +306,16 @@ class _UpdateSheetState extends State<_UpdateSheet>
         );
 
       case _Phase.done:
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text('已下载 v${_info?.version ?? ''}，请在系统弹窗点安装',
-                style: DgutType.body.copyWith(
-                    color: c.ink, fontWeight: FontWeight.w600)),
-            const SizedBox(height: 6),
-          ],
-        );
+        return Text('已下载 v${_info?.version ?? ''}，去系统弹窗点安装',
+            style: DgutType.body.copyWith(
+                color: c.ink, fontWeight: FontWeight.w600));
 
       case _Phase.error:
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text('没能更新',
-                style: DgutType.body.copyWith(
-                    color: c.ink, fontWeight: FontWeight.w600)),
-            const SizedBox(height: 6),
-            Text(_error ?? '未知错误',
-                style: DgutType.footnote
-                    .copyWith(color: c.ink3, height: 1.6)),
+            Text(_error ?? '更新失败（更新源无响应）',
+                style: DgutType.body.copyWith(color: c.ink, height: 1.5)),
             const SizedBox(height: DgutSpace.s2),
             Align(
               alignment: Alignment.centerRight,

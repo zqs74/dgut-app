@@ -12,67 +12,47 @@ bool get isSupportedImpl => Platform.isAndroid;
 
 const MethodChannel _installChannel = MethodChannel('dgut/install');
 
-/// 先问自建源，不通再问 GitHub Releases。
+/// 只有一个源：自建更新源。返回 null = 已最新；404 = 服务端还没发布过包。
 ///
-/// 顺序不能反：自建源是自己机器起的 node 服务，走 Tunnel，国内可达且清单自带
-/// SHA256；GitHub 那条在国内经常握手就被掐，只能当兜底。两个源都挂才把两边的
-/// 真实原因都报给用户，而不是笼统一句「检查失败」。
-Future<UpdateInfo?> checkImpl(
-  String manifestUrl,
-  String repo,
-  String currentVersion,
-) async {
-  UpdateException? primaryError;
-  try {
-    return await _checkManifest(manifestUrl, currentVersion);
-  } on UpdateException catch (e) {
-    primaryError = e;
-  }
+/// 不再回落 GitHub：那条链路在校园网里基本连不上，留着只会让用户多等一轮超时，
+/// 还把错误信息搅成两种原因叠加。现在失败就报一个源的真实原因。
+Future<UpdateInfo?> checkImpl(String manifestUrl, String currentVersion) async {
+  final Uri uri = Uri.parse(manifestUrl);
 
-  try {
-    return await _checkGitHub(repo, currentVersion);
-  } on UpdateException catch (e) {
-    final String first = primaryError.message;
-    throw UpdateException('$first；备份源${e.message}');
-  }
-}
-
-/// 自建源：一次 GET 拿到版本、包地址、SHA256 与说明。
-/// 返回 null = 已最新；404 = 服务端还没发布过包。
-Future<UpdateInfo?> _checkManifest(String url, String currentVersion) async {
-  final Uri uri = Uri.parse(url);
   final http.Response res;
   try {
     res = await http.get(uri, headers: {
       'Accept': 'application/json',
       'User-Agent': 'dgut-app',
-    }).timeout(const Duration(seconds: 10));
+    }).timeout(const Duration(seconds: 12));
   } catch (e) {
-    throw _mapNetworkError(e, action: '连不上更新源', host: uri.host);
+    throw _mapNetworkError(e);
   }
 
-  if (res.statusCode == 404) return null;
+  if (res.statusCode == 404) {
+    throw const UpdateException('更新源还没发布包，等下一版');
+  }
   if (res.statusCode != 200) {
-    throw UpdateException('更新源返回 HTTP ${res.statusCode}');
+    throw UpdateException('更新源返回 HTTP ${res.statusCode}，稍后重试');
   }
 
   final Map<String, dynamic> json;
   try {
     json = jsonDecode(utf8.decode(res.bodyBytes)) as Map<String, dynamic>;
   } catch (_) {
-    throw const UpdateException('更新源返回的清单不是有效 JSON');
+    throw const UpdateException('更新源清单不是有效 JSON，稍后重试');
   }
 
   final String remote =
       (json['version'] as String? ?? '').trim().replaceFirst(RegExp(r'^[vV]'), '');
   if (remote.isEmpty) {
-    throw const UpdateException('更新源清单缺少版本号');
+    throw const UpdateException('更新源清单缺版本号，稍后重试');
   }
   if (!_isNewer(remote, currentVersion)) return null;
 
   String apkUrl = (json['apk'] as String? ?? '').trim();
   if (apkUrl.isEmpty) {
-    throw const UpdateException('更新源清单缺少安装包地址');
+    throw const UpdateException('更新源清单缺包地址，稍后重试');
   }
   if (!apkUrl.startsWith('http')) {
     apkUrl = '${uri.origin}$apkUrl';
@@ -87,68 +67,11 @@ Future<UpdateInfo?> _checkManifest(String url, String currentVersion) async {
   );
 }
 
-/// 备份源：GitHub Releases 取最新 tag。
-Future<UpdateInfo?> _checkGitHub(String repo, String currentVersion) async {
-  final Uri uri = Uri.parse('https://api.github.com/repos/$repo/releases/latest');
-
-  final http.Response res;
-  try {
-    res = await http.get(uri, headers: {
-      'Accept': 'application/vnd.github+json',
-      'User-Agent': 'dgut-app',
-    }).timeout(const Duration(seconds: 12));
-  } catch (e) {
-    throw _mapNetworkError(e, action: '连不上', host: uri.host);
-  }
-
-  if (res.statusCode == 404) return null; // 仓库还没有 Release
-  if (res.statusCode != 200) {
-    throw UpdateException(' GitHub 返回 HTTP ${res.statusCode}');
-  }
-
-  final Map<String, dynamic> json =
-      jsonDecode(utf8.decode(res.bodyBytes)) as Map<String, dynamic>;
-  final String tag = (json['tag_name'] as String? ?? '').trim();
-  final String remote = tag.replaceFirst(RegExp(r'^[vV]'), '');
-  if (remote.isEmpty) return null;
-
-  if (!_isNewer(remote, currentVersion)) return null;
-
-  final List<dynamic> rawAssets = (json['assets'] as List<dynamic>? ?? const []);
-  Map<String, dynamic>? apk;
-  for (final dynamic a in rawAssets) {
-    if (a is Map<String, dynamic>) {
-      final String name = (a['name'] as String? ?? '').toLowerCase();
-      if (name.endsWith('.apk')) {
-        apk = a;
-        break;
-      }
-    }
-  }
-  if (apk == null) {
-    throw const UpdateException('这版 Release 里没有 apk 文件');
-  }
-
-  // GitHub 较新的接口会带 digest: "sha256:<hex>"，有就用，没有就跳过校验
-  final String digest = (apk['digest'] as String? ?? '');
-  final String sha = digest.startsWith('sha256:')
-      ? digest.substring(7).toLowerCase()
-      : '';
-
-  return UpdateInfo(
-    version: remote,
-    apkUrl: apk['browser_download_url'] as String,
-    notes: (json['body'] as String? ?? '').trim(),
-    sizeBytes: (apk['size'] as num?)?.toInt() ?? 0,
-    sha256: sha,
-  );
-}
-
 /// 下载到应用私有目录 → 校验 SHA256 → 唤起系统安装器。
 ///
 /// 顺序是「先查权限、再下载」：系统不允许安装未知应用时，26 MB 白下一遍没有意义。
 /// 校验放在安装之前：包下坏了还去唤起安装器，用户看到的是系统的「解析包出错」，
-/// 比我们自己报「校验失败，请重试」更难懂。
+/// 比自己报「校验失败」更难懂。
 Future<void> downloadAndInstallImpl(
   UpdateInfo info,
   void Function(double progress) onProgress,
@@ -170,18 +93,19 @@ Future<void> downloadAndInstallImpl(
     await target.delete();
   }
 
+  final Uri apkUri = Uri.parse(info.apkUrl);
   final http.Client client = http.Client();
   try {
     final http.StreamedResponse res;
     try {
       res = await client
-          .send(http.Request('GET', Uri.parse(info.apkUrl)))
+          .send(http.Request('GET', apkUri))
           .timeout(const Duration(seconds: 20));
     } catch (e) {
-      throw _mapNetworkError(e, action: '下载失败', host: Uri.parse(info.apkUrl).host);
+      throw _mapNetworkError(e);
     }
     if (res.statusCode != 200) {
-      throw UpdateException('下载失败：HTTP ${res.statusCode}');
+      throw UpdateException('下载失败：HTTP ${res.statusCode}，稍后重试');
     }
     final int total = res.contentLength ?? info.sizeBytes;
     final IOSink sink = target.openWrite();
@@ -196,7 +120,7 @@ Future<void> downloadAndInstallImpl(
         }
       }
     } catch (e) {
-      throw _mapNetworkError(e, action: '下载中断', host: Uri.parse(info.apkUrl).host);
+      throw _mapNetworkError(e);
     } finally {
       await sink.flush();
       await sink.close();
@@ -209,7 +133,7 @@ Future<void> downloadAndInstallImpl(
     final String actual = sha256.convert(await target.readAsBytes()).toString();
     if (actual != info.sha256) {
       await target.delete();
-      throw const UpdateException('安装包校验失败，请重试');
+      throw const UpdateException('安装包校验失败，损坏文件已删除，重试');
     }
   }
 
@@ -222,7 +146,7 @@ Future<void> downloadAndInstallImpl(
         needsInstallPermission: true,
       );
     }
-    throw UpdateException('唤起安装器失败：${e.message ?? e.code}');
+    throw const UpdateException('唤起安装器失败，去设置允许安装');
   } on MissingPluginException {
     throw const UpdateException('当前平台不支持安装');
   }
@@ -253,27 +177,29 @@ Future<bool> openInstallPermissionImpl() async {
   }
 }
 
-/// 把网络层异常翻成人话，并点名是哪个主机出的问题。
-UpdateException _mapNetworkError(Object e, {required String action, String host = ''}) {
+/// 把网络层异常翻成人话：一句说清哪里坏了 + 下一步怎么做。
+///
+/// 对用户只说「服务器」，不暴露域名：他要知道的是本机那台分发服务有没有响应，
+/// 不是背下 dgutwater.yaokan.bond 这个串。
+UpdateException _mapNetworkError(Object e) {
   if (e is UpdateException) return e;
   final String s = e.toString();
-  final String where = host.isEmpty ? '' : '（$host）';
 
   if (s.contains('HandshakeException') ||
       s.contains('Connection terminated') ||
       s.contains('handshake')) {
-    return UpdateException('$action：连接被中断$where');
+    return const UpdateException('到服务器的连接被中断，换网络重试');
   }
   if (e is SocketException || s.contains('SocketException')) {
-    return UpdateException('$action：连不上$where');
+    return const UpdateException('连不上服务器，检查联网后重试');
   }
   if (e is TimeoutException || s.contains('TimeoutException')) {
-    return UpdateException('$action：超时$where');
+    return const UpdateException('连服务器超时，换个网络再试');
   }
   if (e is http.ClientException || s.contains('ClientException')) {
-    return UpdateException('$action：连接中断，重试一次');
+    return const UpdateException('到服务器的连接中断，重试一次');
   }
-  return UpdateException(action);
+  return const UpdateException('服务器没响应，重试一次');
 }
 
 /// 语义化版本比较：remote 是否比 local 新

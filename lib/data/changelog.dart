@@ -22,9 +22,27 @@ class ChangelogEntry {
   final List<ChangelogSection> sections;
 }
 
-const String kCurrentVersion = '0.25.0';
+const String kCurrentVersion = '0.25.1';
 
 const List<ChangelogEntry> kChangelog = [
+  ChangelogEntry(
+    version: 'v0.25.1',
+    date: '2026-12-09',
+    sections: [
+      ChangelogSection(
+        title: '优化',
+        items: [
+          '下载中显示已下载大小与总大小',
+          '连不上服务器时提示检查网络，不再只报失败',
+          '安装包校验失败会说明损坏文件已删除',
+        ],
+      ),
+      ChangelogSection(
+        title: '调整',
+        items: ['去掉 GitHub 备份源，检查更新只查自建源'],
+      ),
+    ],
+  ),
   ChangelogEntry(
     version: 'v0.25.0',
     date: '2026-12-09',

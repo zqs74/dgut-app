@@ -3,11 +3,7 @@ import 'update_models.dart';
 /// Web 平台占位实现：不做更新，避免把 dart:io 引进 web 构建
 bool get isSupportedImpl => false;
 
-Future<UpdateInfo?> checkImpl(
-  String manifestUrl,
-  String repo,
-  String currentVersion,
-) async =>
+Future<UpdateInfo?> checkImpl(String manifestUrl, String currentVersion) async =>
     null;
 
 Future<void> downloadAndInstallImpl(
